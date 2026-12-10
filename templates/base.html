@@ -12,7 +12,11 @@
       <a class="brand" href="{% url 'home' %}"><span class="brand-mark">◉</span> {{ SITE_NAME }}</a>
       <nav class="nav">
         {% if user.is_authenticated %}
-          {% if user.is_author %}
+          {% if user.is_staff %}
+            <a href="{% url 'author_dashboard' %}">All books</a>
+            <a href="{% url 'author_listens' %}">All listens</a>
+            <span class="nav-sep"></span>
+          {% elif user.is_author %}
             <a href="{% url 'author_dashboard' %}">My books</a>
             <a href="{% url 'author_listens' %}">Their listens</a>
             <span class="nav-sep"></span>

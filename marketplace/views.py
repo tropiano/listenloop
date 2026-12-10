@@ -16,12 +16,12 @@ from .forms import AddCodesForm, AudiobookForm, ProofForm, RejectForm
 from .models import Assignment, Audiobook, InvalidTransition, PromoCode, month_start
 
 
-def role_required(*roles):
+def role_required(*roles, allow_staff=False):
     def decorator(view):
         @wraps(view)
         @login_required
         def wrapped(request, *args, **kwargs):
-            if request.user.role not in roles:
+            if request.user.role not in roles and not (allow_staff and request.user.is_staff):
                 raise PermissionDenied
             return view(request, *args, **kwargs)
 
@@ -30,14 +30,20 @@ def role_required(*roles):
     return decorator
 
 
-author_required = role_required("author")
+# Staff can use the author pages for every author's books.
+author_required = role_required("author", allow_staff=True)
 # Authors can also listen, to other authors' books only and without a reward.
 listener_required = role_required("listener", "author")
 
 
+def mine(qs, user, field="author"):
+    """Narrow a queryset to the user's own books, unless they are staff (who see everything)."""
+    return qs if user.is_staff else qs.filter(**{field: user})
+
+
 def home(request):
     if request.user.is_authenticated:
-        if request.user.is_author:
+        if request.user.is_author or request.user.is_staff:
             return redirect("author_dashboard")
         if request.user.is_listener:
             return redirect("browse")
@@ -67,15 +73,18 @@ def proof_image(request, pk):
 
 @author_required
 def author_dashboard(request):
-    books = Audiobook.objects.filter(author=request.user).with_stats()
+    books = mine(Audiobook.objects.select_related("author"), request.user).with_stats()
+    if request.user.is_staff:
+        books = books.order_by("author__display_name", "author__email", "-created_at")
+    listens = mine(Assignment.objects.all(), request.user, "audiobook__author")
     to_review = (
-        Assignment.objects.filter(audiobook__author=request.user, status=Assignment.Status.SUBMITTED)
-        .select_related("audiobook")
+        listens.filter(status=Assignment.Status.SUBMITTED)
+        .select_related("audiobook__author")
         .order_by("submitted_at")
     )
     to_pay = (
-        Assignment.objects.filter(audiobook__author=request.user, status=Assignment.Status.COMPLETED)
-        .select_related("audiobook")
+        listens.filter(status=Assignment.Status.COMPLETED)
+        .select_related("audiobook__author")
         .order_by("completed_at")
     )
     return render(
@@ -94,10 +103,10 @@ def _add_codes(book, codes):
 
 @author_required
 def book_create(request):
-    form = AudiobookForm(request.POST or None)
+    form = AudiobookForm(request.POST or None, staff_user=request.user if request.user.is_staff else None)
     if request.method == "POST" and form.is_valid():
         book = form.save(commit=False)
-        book.author = request.user
+        book.author = form.cleaned_data.get("owner") or request.user
         book.save()
         added, _ = _add_codes(book, form.cleaned_data.get("codes") or [])
         messages.success(request, f"“{book}” added with {added} promo code{'s' if added != 1 else ''}.")
@@ -107,7 +116,7 @@ def book_create(request):
 
 @author_required
 def book_edit(request, pk):
-    book = get_object_or_404(Audiobook, pk=pk, author=request.user)
+    book = get_object_or_404(mine(Audiobook.objects.all(), request.user), pk=pk)
     form = AudiobookForm(request.POST or None, instance=book)
     if request.method == "POST" and form.is_valid():
         form.save()
@@ -118,7 +127,7 @@ def book_edit(request, pk):
 
 @author_required
 def book_detail(request, pk):
-    book = get_object_or_404(Audiobook, pk=pk, author=request.user)
+    book = get_object_or_404(mine(Audiobook.objects.all(), request.user), pk=pk)
     form = AddCodesForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         added, skipped = _add_codes(book, form.cleaned_data["codes"])
@@ -164,7 +173,7 @@ def spotify_lookup(request):
 @author_required
 @require_POST
 def code_delete(request, pk):
-    code = get_object_or_404(PromoCode, pk=pk, audiobook__author=request.user)
+    code = get_object_or_404(mine(PromoCode.objects.all(), request.user, "audiobook__author"), pk=pk)
     if code.is_taken:
         messages.error(request, "This code has been picked up and can't be removed.")
     else:
@@ -176,9 +185,8 @@ def code_delete(request, pk):
 @author_required
 def author_listen(request, pk):
     a = get_object_or_404(
-        Assignment.objects.select_related("audiobook", "promo_code", "listener"),
+        mine(Assignment.objects.select_related("audiobook", "promo_code", "listener"), request.user, "audiobook__author"),
         pk=pk,
-        audiobook__author=request.user,
     )
     reject_form = RejectForm(request.POST if request.POST.get("action") == "reject" else None)
     if request.method == "POST":
@@ -229,7 +237,9 @@ def author_listen(request, pk):
 
 @author_required
 def author_listens(request):
-    qs = Assignment.objects.filter(audiobook__author=request.user).select_related("audiobook", "promo_code")
+    qs = mine(Assignment.objects.all(), request.user, "audiobook__author").select_related(
+        "audiobook__author", "promo_code"
+    )
     status = request.GET.get("status")
     if status in Assignment.Status.values:
         qs = qs.filter(status=status)

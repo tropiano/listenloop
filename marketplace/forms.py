@@ -43,10 +43,21 @@ class AudiobookForm(forms.ModelForm):
         }
         help_texts = {"spotify_url": "Paste your audiobook's Spotify link and we'll fill in the details below."}
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, staff_user=None, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance.pk:
             del self.fields["codes"]
+        elif staff_user is not None:
+            # Staff add books on behalf of any author.
+            from accounts.models import User
+
+            self.fields["owner"] = forms.ModelChoiceField(
+                queryset=User.objects.filter(role=User.Role.AUTHOR).order_by("display_name", "email"),
+                label="Author",
+                initial=staff_user if staff_user.is_author else None,
+                help_text="Who owns this book. Only they (and staff) can manage it.",
+            )
+            self.order_fields(["owner"])
         self.fields["title"].help_text = "Short title only. Anything after a colon goes to the subtitle."
 
     def clean(self):

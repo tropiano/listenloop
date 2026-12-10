@@ -8,6 +8,7 @@
     <div>
       <h1>{{ book.title }}</h1>
       {% if book.byline %}<p class="muted">{{ book.byline }}</p>{% endif %}
+      {% if user.is_staff and book.author != user %}<p class="small">Owned by <b>{{ book.author }}</b> ({{ book.author.email }})</p>{% endif %}
       <p>
         {% if book.is_active %}<span class="badge badge-done">listed</span>{% else %}<span class="badge badge-muted">hidden</span>{% endif %}
         {% if book.has_reward %}${{ book.reward_amount }} reward{% else %}No reward{% endif %} · max {{ book.monthly_limit }} listens/month

@@ -2,7 +2,7 @@
 {% load promo %}
 {% block title %}Listens{% endblock %}
 {% block content %}
-<div class="page-head"><h1>All listens</h1></div>
+<div class="page-head"><h1>{% if user.is_staff %}All listens on the site{% else %}Listens of your books{% endif %}</h1></div>
 <div class="filters">
   <a class="chip {% if not status %}active{% endif %}" href="?">All</a>
   {% for value, label in statuses %}<a class="chip {% if status == value %}active{% endif %}" href="?status={{ value }}">{{ label }}</a>{% endfor %}
@@ -10,12 +10,12 @@
 <div class="card">
 {% if listens %}
   <table class="table">
-    <thead><tr><th>Listen</th><th>Book</th><th>Code</th><th>Status</th><th>Picked up</th><th>Reward</th></tr></thead>
+    <thead><tr><th>Listen</th><th>Book</th>{% if user.is_staff %}<th>Author</th>{% endif %}<th>Code</th><th>Status</th><th>Picked up</th><th>Reward</th></tr></thead>
     <tbody>
     {% for a in listens %}
       <tr>
         <td><a href="{% url 'author_listen' a.pk %}">{{ a.reference }}</a></td>
-        <td>{{ a.audiobook }}</td><td><code>{{ a.promo_code.code|promo_label }}</code></td>
+        <td>{{ a.audiobook }}</td>{% if user.is_staff %}<td>{{ a.audiobook.author }}</td>{% endif %}<td><code>{{ a.promo_code.code|promo_label }}</code></td>
         <td><span class="badge badge-{{ a.status }}">{{ a.get_status_display }}</span></td>
         <td>{{ a.assigned_at|date:"j M Y" }}</td>
         <td>{% if a.has_reward %}${{ a.reward_amount }}{% else %}—{% endif %}</td>

@@ -635,3 +635,56 @@ class ImportWorkbookTests(TestCase):
         with self.assertRaises(CommandError):
             self.run_import(self.make_xlsx({"A": [[link + "X", "Rick", None, None]], "B": [[link + "X", "Rick", None, None]]}))
         self.assertEqual(PromoCode.objects.count(), 0)
+
+
+class StaffSeesAllBooksTests(TestCase):
+    def setUp(self):
+        self.rick = User.objects.create_user("rick@example.com", "pw-12345!x", role="author", display_name="Rick")
+        self.carl = User.objects.create_user("carl@example.com", "pw-12345!x", role="author", display_name="Carl")
+        self.rick_book = Audiobook.objects.create(author=self.rick, title="Rick Book", is_active=False)
+        self.carl_book = Audiobook.objects.create(author=self.carl, title="Carl Book")
+        self.code = PromoCode.objects.create(audiobook=self.carl_book, code="C1")
+        listener = User.objects.create_user("l@example.com", "pw-12345!x", role="listener")
+        self.listen = Assignment.objects.create(
+            audiobook=self.carl_book, promo_code=self.code, listener=listener, reward_amount=3,
+            status=Assignment.Status.SUBMITTED,
+        )
+        # an admin with the listener role, to show staff access doesn't depend on role
+        self.admin = User.objects.create_superuser("root@example.com", "pw-12345!x", role="listener")
+
+    def test_staff_dashboard_and_listens_show_everything(self):
+        self.client.force_login(self.admin)
+        r = self.client.get(reverse("author_dashboard"))
+        self.assertContains(r, "All audiobooks")
+        self.assertContains(r, "Rick Book")
+        self.assertContains(r, "Carl Book")
+        self.assertContains(r, "<b>Rick</b>")
+        self.assertContains(r, self.listen.reference)  # proof waiting, from Carl's book
+        self.assertContains(self.client.get(reverse("author_listens")), self.listen.reference)
+        self.assertRedirects(self.client.get("/"), reverse("author_dashboard"))
+
+    def test_staff_can_manage_any_book(self):
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(reverse("author_book", args=[self.rick_book.pk])), "Owned by")
+        self.assertEqual(self.client.get(reverse("author_book_edit", args=[self.rick_book.pk])).status_code, 200)
+        self.client.post(reverse("author_listen", args=[self.listen.pk]), {"action": "complete"})
+        self.listen.refresh_from_db()
+        self.assertEqual(self.listen.status, Assignment.Status.COMPLETED)
+
+    def test_staff_create_book_for_an_author(self):
+        self.client.force_login(self.admin)
+        r = self.client.get(reverse("author_book_new"))
+        self.assertContains(r, 'name="owner"')
+        self.client.post(reverse("author_book_new"), {
+            "owner": self.rick.pk, "title": "New For Rick", "reward_amount": "3", "monthly_limit": "5",
+        })
+        self.assertEqual(Audiobook.objects.get(title="New For Rick").author, self.rick)
+
+    def test_authors_still_see_only_their_own(self):
+        self.client.force_login(self.rick)
+        r = self.client.get(reverse("author_dashboard"))
+        self.assertContains(r, "Rick Book")
+        self.assertNotContains(r, "Carl Book")
+        self.assertNotContains(self.client.get(reverse("author_book_new")), 'name="owner"')
+        self.assertEqual(self.client.get(reverse("author_book", args=[self.carl_book.pk])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("author_listen", args=[self.listen.pk])).status_code, 404)
