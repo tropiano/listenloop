@@ -90,3 +90,25 @@ class StaffToolsTests(TestCase):
     def test_non_staff_are_sent_to_login(self):
         self.client.force_login(User.objects.create_user("l@example.com", "pw-12345!x"))
         self.assertEqual(self.client.get("/admin/tools/invites/").status_code, 302)
+
+
+class BootstrapAdminTests(TestCase):
+    def run_cmd(self):
+        out = io.StringIO()
+        call_command("bootstrap_admin", stdout=out)
+        return out.getvalue()
+
+    def test_creates_admin_and_prints_link_until_claimed(self):
+        out = self.run_cmd()
+        self.assertIn("ADMIN WELCOME LINK", out)
+        self.assertEqual(User.objects.filter(is_superuser=True).count(), 1)
+        self.assertIn("ADMIN WELCOME LINK", self.run_cmd())  # still unclaimed: fresh link, no new account
+        self.assertEqual(User.objects.filter(is_superuser=True).count(), 1)
+        path = re.search(r"https?://\S+?(/accounts/welcome/\S+)", out).group(1)
+        self.client.post(path, {"email": "boss@example.com", "password1": "a-Long-pass-77", "password2": "a-Long-pass-77"})
+        self.assertEqual(self.run_cmd(), "")
+        self.assertTrue(self.client.get("/admin/").status_code == 200)
+
+    def test_does_nothing_when_admin_exists(self):
+        User.objects.create_superuser("root@example.com", "pw-12345!x")
+        self.assertEqual(self.run_cmd(), "")
