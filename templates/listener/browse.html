@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Find audiobooks{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Audiobooks looking for listeners</h1>
+  <span class="muted">{{ open_count }}/{{ max_open }} listens in progress</span>
+</div>
+{% if user.is_author %}
+  <p class="muted">You're listening as an author: your own books aren't shown, and author listens carry no reward.</p>
+{% endif %}
+<form class="searchbar" method="get">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search title, author or genre">
+  <select name="sort" onchange="this.form.submit()">
+    <option value="">Newest</option>
+    <option value="reward" {% if sort == "reward" %}selected{% endif %}>Highest reward</option>
+  </select>
+  <button class="btn btn-outline">Search</button>
+</form>
+
+{% if books %}
+<div class="book-grid">
+  {% for b in books %}
+  <div class="card book-card">
+    {% if b.cover_url %}<img class="cover" src="{{ b.cover_url }}" alt="">{% else %}<div class="cover placeholder">♪</div>{% endif %}
+    <div class="book-body">
+      <h3>{{ b.title }}</h3>
+      {% if b.byline %}<p class="muted small">{{ b.byline }}</p>{% endif %}
+      <p class="meta">{% if b.genre %}{{ b.genre }}{% endif %}{% if b.genre and b.length %} · {% endif %}{% if b.length %}{{ b.length }}{% endif %}</p>
+      {% if b.description %}<p class="desc">{{ b.description|truncatewords:40 }}</p>{% endif %}
+      {% if b.spotify_url %}<p class="small"><a href="{{ b.spotify_url }}" target="_blank" rel="noopener">View on Spotify ↗</a></p>{% endif %}
+    </div>
+    <div class="book-foot">
+      {% if user.is_author %}<span class="muted small" title="Authors listen to each other's books without a reward">Author listen · no reward</span>
+      {% elif b.has_reward %}<span class="reward">${{ b.reward_amount }} reward</span>{% else %}<span class="muted">No reward</span>{% endif %}
+      <span class="muted small">{{ b.free_codes }} code{{ b.free_codes|pluralize }} left</span>
+      <form method="post" action="{% url 'pickup' b.pk %}">{% csrf_token %}
+        <button class="btn btn-sm" {% if open_count >= max_open %}disabled title="Finish a listen first"{% endif %}>Pick up</button>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+  <div class="card empty"><p>No audiobooks available right now{% if q %} for “{{ q }}”{% endif %}. Check back soon!</p></div>
+{% endif %}
+{% endblock %}

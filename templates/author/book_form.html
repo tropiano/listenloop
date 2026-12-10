@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}{% if book %}Edit {{ book }}{% else %}Add audiobook{% endif %}{% endblock %}
+{% block content %}
+<div class="card form-card">
+  <h1>{% if book %}Edit “{{ book }}”{% else %}Add an audiobook{% endif %}</h1>
+  <form method="post" id="book-form" data-lookup-url="{% url 'spotify_lookup' %}">{% csrf_token %}
+    <div class="cover-preview" id="cover-preview" {% if not form.cover_url.value %}hidden{% endif %}>
+      <img src="{{ form.cover_url.value|default:'' }}" alt="Cover">
+    </div>
+    {% include "_form.html" %}
+    <button class="btn">{% if book %}Save{% else %}Add audiobook{% endif %}</button>
+    <a class="btn btn-ghost" href="{% if book %}{% url 'author_book' book.pk %}{% else %}{% url 'author_dashboard' %}{% endif %}">Cancel</a>
+  </form>
+</div>
+<script src="{% static 'js/spotify-lookup.js' %}" defer></script>
+{% endblock %}

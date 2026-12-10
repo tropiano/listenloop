@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Honest listens for Spotify audiobooks{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>Real listeners for your Spotify audiobook.</h1>
+  <p class="lead">Authors share promo codes. Listeners pick a book, listen to the end, and leave an honest review. Authors can say thanks with a small PayPal reward.</p>
+  <div class="hero-ctas">
+    <a class="btn btn-lg" href="{% url 'signup' %}?role=author">I'm an author</a>
+    <a class="btn btn-lg btn-outline" href="{% url 'signup' %}?role=listener">I want to listen</a>
+  </div>
+</section>
+<section class="grid-2 how">
+  <div class="card">
+    <h2>For authors</h2>
+    <ol>
+      <li>Add your audiobook and paste your Spotify promo codes.</li>
+      <li>Set a thank-you reward ($3 suggested) and a monthly cap on listens.</li>
+      <li>See when codes are picked up. Listeners stay anonymous.</li>
+      <li>Check the 100% listened screenshot, pay via PayPal, tick it off.</li>
+    </ol>
+  </div>
+  <div class="card">
+    <h2>For listeners</h2>
+    <ol>
+      <li>Browse audiobooks with free codes available.</li>
+      <li>Pick one up and redeem the code in Spotify.</li>
+      <li>Listen to the end, upload a screenshot, and write a review if you like.</li>
+      <li>Get your reward via PayPal and confirm it here.</li>
+    </ol>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% load promo %}
+{% block title %}{{ book }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div class="book-head">
+    {% if book.cover_url %}<img class="cover" src="{{ book.cover_url }}" alt="">{% else %}<div class="cover placeholder">♪</div>{% endif %}
+    <div>
+      <h1>{{ book.title }}</h1>
+      {% if book.byline %}<p class="muted">{{ book.byline }}</p>{% endif %}
+      <p>
+        {% if book.is_active %}<span class="badge badge-done">listed</span>{% else %}<span class="badge badge-muted">hidden</span>{% endif %}
+        {% if book.has_reward %}${{ book.reward_amount }} reward{% else %}No reward{% endif %} · max {{ book.monthly_limit }} listens/month
+      </p>
+    </div>
+  </div>
+  <a class="btn btn-outline" href="{% url 'author_book_edit' book.pk %}">Edit</a>
+</div>
+
+<div class="stats card">
+  <div class="stat"><b>{{ free_codes }}</b><span>codes free</span></div>
+  <div class="stat"><b>{{ codes|length }}</b><span>codes total</span></div>
+  <div class="stat"><b>{{ month_pickups }}/{{ book.monthly_limit }}</b><span>picked up this month</span></div>
+</div>
+
+<div class="grid-2 wide-left">
+  <div class="card">
+    <h2>Promo codes</h2>
+    {% if codes %}
+    <table class="table">
+      <thead><tr><th>Code</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for c in codes %}
+        <tr>
+          <td><code>{{ c.code|promo_label }}</code></td>
+          {% if c.is_taken %}
+            <td>
+              <span class="badge badge-{{ c.assignment.status }}">{{ c.assignment.get_status_display }}</span>
+              <small class="muted">picked up {{ c.assignment.assigned_at|date:"j M" }}</small>
+            </td>
+            <td class="right"><a href="{% url 'author_listen' c.assignment.pk %}">{{ c.assignment.reference }}</a></td>
+          {% else %}
+            <td><span class="badge badge-muted">available</span></td>
+            <td class="right">
+              <form method="post" action="{% url 'author_code_delete' c.pk %}" class="inline" onsubmit="return confirm('Remove this code?')">{% csrf_token %}
+                <button class="linklike danger">remove</button></form>
+            </td>
+          {% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <p class="muted">No codes yet. Listeners can only pick up the book once you add some.</p>
+    {% endif %}
+  </div>
+  <div class="card">
+    <form method="post">{% csrf_token %}
+      {% include "_form.html" %}
+      <button class="btn">Add codes</button>
+    </form>
+    <p class="muted small">Listeners stay anonymous: you see a reference like <b>L-00012</b>, plus their PayPal email once they submit proof for a book with a reward.</p>
+  </div>
+</div>
+{% endblock %}

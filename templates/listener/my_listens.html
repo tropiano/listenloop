@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% load promo %}
+{% block title %}My listens{% endblock %}
+{% block content %}
+<div class="page-head"><h1>My listens</h1><a class="btn btn-outline" href="{% url 'browse' %}">Find more</a></div>
+{% if user.is_listener and not user.paypal_email %}
+  <div class="msg msg-warning">Add your PayPal email in <a href="{% url 'profile' %}">your profile</a> so authors can send you rewards.</div>
+{% endif %}
+<div class="card">
+{% if listens %}
+  <table class="table">
+    <thead><tr><th>Book</th><th>Promo code</th><th>Status</th><th>Reward</th><th></th></tr></thead>
+    <tbody>
+    {% for a in listens %}
+      <tr>
+        <td>{{ a.audiobook }}</td>
+        <td><code>{{ a.promo_code.code|promo_label }}</code></td>
+        <td><span class="badge badge-{{ a.status }}">{{ a.get_status_display }}</span>{% if a.rejection_note and a.status == "assigned" %} <span class="badge badge-cancelled">proof sent back</span>{% endif %}</td>
+        <td>{% if a.has_reward %}${{ a.reward_amount }}{% else %}—{% endif %}</td>
+        <td class="right"><a class="btn btn-sm{% if a.status != 'assigned' and a.status != 'paid' %} btn-outline{% endif %}" href="{% url 'listener_listen' a.pk %}">
+          {% if a.status == "assigned" %}Submit proof{% elif a.status == "paid" %}Confirm payment{% else %}Open{% endif %}</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% else %}
+  <p class="muted">You haven't picked up any audiobook yet. <a href="{% url 'browse' %}">Browse audiobooks</a>.</p>
+{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Import spreadsheet{% endblock %}
+{% block content %}
+<p><a href="{% url 'admin:index' %}">← Admin</a></p>
+<div class="card form-card">
+  <h1>Import ratings spreadsheet</h1>
+  <p class="muted">The .xlsx with one tab per listener (columns Promocode Link, Owner, Rating Date, Comments). Safe to re-upload: existing codes are matched, and listens get marked done when the sheet has a date.</p>
+  <form method="post" enctype="multipart/form-data">{% csrf_token %}
+    <div class="field"><label for="sheet">Spreadsheet (.xlsx, or a one-tab .csv)</label><input type="file" name="sheet" id="sheet" accept=".xlsx,.csv" required></div>
+    <div class="field"><label for="listener">Listener name (only for a .csv)</label><input type="text" name="listener" id="listener"></div>
+    <div class="field field-check"><label><input type="checkbox" name="dry_run" {% if dry_run %}checked{% endif %}> Dry run: show what would happen, change nothing</label></div>
+    <button class="btn">Import</button>
+  </form>
+</div>
+{% if error %}<div class="msg msg-error">{{ error }}</div>{% endif %}
+{% if output %}<div class="card"><h2>Result</h2><pre class="log">{{ output }}</pre></div>{% endif %}
+{% endblock %}

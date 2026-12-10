@@ -1,0 +1,10 @@
+{% extends "admin/index.html" %}
+{% block content %}
+<div class="module" style="margin-bottom:20px">
+  <table style="width:100%"><caption>ListenLoop tools</caption>
+    <tr><th scope="row"><a href="{% url 'staff_import' %}">Import ratings spreadsheet</a></th><td>Upload the .xlsx to add codes and listens</td></tr>
+    <tr><th scope="row"><a href="{% url 'staff_invites' %}">Invite links</a></th><td>Set-password links for people without a password</td></tr>
+  </table>
+</div>
+{{ block.super }}
+{% endblock %}

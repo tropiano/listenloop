@@ -1,0 +1,637 @@
+import io
+import shutil
+import tempfile
+from pathlib import Path
+from decimal import Decimal
+
+from django.core import mail
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from PIL import Image
+
+from accounts.models import User
+
+from .models import Assignment, Audiobook, PromoCode
+
+TMP_PROOFS = tempfile.mkdtemp()
+
+
+def png(name="proof.png"):
+    buf = io.BytesIO()
+    Image.new("RGB", (20, 40), "green").save(buf, "PNG")
+    return SimpleUploadedFile(name, buf.getvalue(), content_type="image/png")
+
+
+@override_settings(
+    STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "proofs": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": TMP_PROOFS}},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    },
+    MAX_OPEN_LISTENS=3,
+)
+class FlowTests(TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(TMP_PROOFS, ignore_errors=True)
+
+    def setUp(self):
+        self.author = User.objects.create_user("author@example.com", "pw-12345!x", role="author")
+        self.other_author = User.objects.create_user("other@example.com", "pw-12345!x", role="author")
+        self.listener = User.objects.create_user(
+            "listener@example.com", "pw-12345!x", role="listener", display_name="Secret Name",
+            paypal_email="pay-me@example.com",
+        )
+        self.listener2 = User.objects.create_user("l2@example.com", "pw-12345!x", role="listener")
+        self.book = Audiobook.objects.create(author=self.author, title="The Long Listen", monthly_limit=2)
+        for c in ["AAA-1", "BBB-2", "CCC-3"]:
+            PromoCode.objects.create(audiobook=self.book, code=c)
+
+    def login(self, user):
+        self.client.force_login(user)
+
+    def pickup(self, user=None, book=None):
+        self.login(user or self.listener)
+        return self.client.post(reverse("pickup", args=[(book or self.book).pk]), follow=True)
+
+    # --- author side ---------------------------------------------------------------------------
+
+    def test_author_creates_book_with_codes(self):
+        self.login(self.author)
+        r = self.client.post(
+            reverse("author_book_new"),
+            {"title": "New", "reward_amount": "3.00", "monthly_limit": "5", "is_active": "on",
+             "codes": "X1\nX2, X3\nX1"},
+        )
+        book = Audiobook.objects.get(title="New")
+        self.assertRedirects(r, reverse("author_book", args=[book.pk]))
+        self.assertEqual(sorted(book.promo_codes.values_list("code", flat=True)), ["X1", "X2", "X3"])
+
+    def test_add_codes_skips_duplicates(self):
+        self.login(self.author)
+        self.client.post(reverse("author_book", args=[self.book.pk]), {"codes": "AAA-1\nDDD-4"})
+        self.assertEqual(self.book.promo_codes.count(), 4)
+
+    def test_reward_defaults_to_three_dollars(self):
+        self.assertEqual(self.book.reward_amount, Decimal("3.00"))
+
+    def test_other_author_cannot_see_book_or_listen(self):
+        a = self.pickup().context["a"]
+        self.login(self.other_author)
+        self.assertEqual(self.client.get(reverse("author_book", args=[self.book.pk])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("author_listen", args=[a.pk])).status_code, 404)
+
+    def test_listener_cannot_use_author_pages(self):
+        self.login(self.listener)
+        self.assertEqual(self.client.get(reverse("author_dashboard")).status_code, 403)
+
+    # --- pick-up rules ---------------------------------------------------------------------------
+
+    def test_pickup_assigns_first_free_code(self):
+        r = self.pickup()
+        a = Assignment.objects.get(listener=self.listener)
+        self.assertEqual(a.promo_code.code, "AAA-1")
+        self.assertEqual(a.reward_amount, Decimal("3.00"))
+        self.assertContains(r, "AAA-1")
+
+    def test_cannot_pick_same_book_twice(self):
+        self.pickup()
+        r = self.pickup()
+        self.assertContains(r, "already picked up")
+        self.assertEqual(Assignment.objects.count(), 1)
+
+    def test_monthly_limit(self):
+        self.pickup(self.listener)
+        self.pickup(self.listener2)
+        l3 = User.objects.create_user("l3@example.com", "pw-12345!x", role="listener")
+        r = self.pickup(l3)
+        self.assertContains(r, "limit for this month")
+        self.assertNotIn(self.book, Audiobook.objects.available())
+
+    def test_no_codes_left(self):
+        self.book.monthly_limit = 10
+        self.book.save()
+        PromoCode.objects.filter(code__in=["BBB-2", "CCC-3"]).delete()
+        self.pickup(self.listener)
+        r = self.pickup(self.listener2)
+        self.assertContains(r, "No promo codes are left")
+
+    def test_max_open_listens(self):
+        for i in range(3):
+            b = Audiobook.objects.create(author=self.author, title=f"B{i}")
+            PromoCode.objects.create(audiobook=b, code=f"Z{i}")
+            self.pickup(book=b)
+        r = self.pickup()
+        self.assertContains(r, "at most 3 listens in progress")
+
+    def test_browse_shows_only_available_and_hides_codes(self):
+        hidden = Audiobook.objects.create(author=self.author, title="Hidden Book", is_active=False)
+        PromoCode.objects.create(audiobook=hidden, code="H1")
+        Audiobook.objects.create(author=self.author, title="No Codes Book")
+        self.login(self.listener)
+        r = self.client.get(reverse("browse"))
+        self.assertContains(r, "The Long Listen")
+        self.assertContains(r, "$3.00 reward")
+        self.assertNotContains(r, "Hidden Book")
+        self.assertNotContains(r, "No Codes Book")
+        self.assertNotContains(r, "AAA-1")
+
+    # --- the full flow, and privacy ------------------------------------------------------------
+
+    def test_full_flow_with_reward(self):
+        a = self.pickup().context["a"]
+        # listener submits proof
+        r = self.client.post(
+            reverse("listener_listen", args=[a.pk]), {"screenshot": png(), "rating": "5", "review": "Loved it"}, follow=True
+        )
+        self.assertContains(r, "Proof submitted")
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.SUBMITTED)
+        self.assertEqual(a.paypal_email, "pay-me@example.com")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["author@example.com"])
+        self.assertIn("pay-me@example.com", mail.outbox[0].body)
+        self.assertNotIn("listener@example.com", mail.outbox[0].body)
+
+        # author sees code status, screenshot, paypal and review, but not who the listener is
+        self.login(self.author)
+        for url in [reverse("author_listen", args=[a.pk]), reverse("author_book", args=[self.book.pk]),
+                    reverse("author_dashboard"), reverse("author_listens")]:
+            page = self.client.get(url).content.decode()
+            self.assertNotIn("listener@example.com", page)
+            self.assertNotIn("Secret Name", page)
+        page = self.client.get(reverse("author_listen", args=[a.pk]))
+        self.assertContains(page, "pay-me@example.com")
+        self.assertContains(page, "Loved it")
+        self.assertContains(page, a.reference)
+        self.assertEqual(self.client.get(reverse("proof_image", args=[a.pk])).status_code, 200)
+
+        # author: complete, then paid
+        self.client.post(reverse("author_listen", args=[a.pk]), {"action": "complete"})
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.COMPLETED)
+        self.client.post(reverse("author_listen", args=[a.pk]), {"action": "paid"})
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.PAID)
+
+        # listener confirms payment
+        self.login(self.listener)
+        self.client.post(reverse("confirm_payment", args=[a.pk]))
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.CONFIRMED)
+        self.assertTrue(a.is_successful)
+
+    def test_complete_and_paid_in_one_step(self):
+        a = self.pickup().context["a"]
+        self.client.post(reverse("listener_listen", args=[a.pk]), {"screenshot": png()})
+        self.login(self.author)
+        self.client.post(reverse("author_listen", args=[a.pk]), {"action": "complete_paid"})
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.PAID)
+
+    def test_no_reward_book_ends_at_done_and_needs_no_paypal(self):
+        self.book.reward_amount = Decimal("0")
+        self.book.save()
+        self.listener2.paypal_email = ""
+        self.listener2.save()
+        a = self.pickup(self.listener2).context["a"]
+        self.client.post(reverse("listener_listen", args=[a.pk]), {"screenshot": png()})
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.SUBMITTED)
+        self.assertEqual(a.paypal_email, "")
+        self.login(self.author)
+        self.client.post(reverse("author_listen", args=[a.pk]), {"action": "complete"})
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.DONE)
+
+    def test_reward_requires_paypal_email(self):
+        a = self.pickup(self.listener2).context["a"]
+        r = self.client.post(reverse("listener_listen", args=[a.pk]), {"screenshot": png()}, follow=True)
+        self.assertContains(r, "Add your PayPal email")
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.ASSIGNED)
+
+    def test_paypal_hidden_from_author_until_proof(self):
+        a = self.pickup().context["a"]
+        self.login(self.author)
+        self.assertNotContains(self.client.get(reverse("author_listen", args=[a.pk])), "pay-me@example.com")
+
+    def test_reject_and_resubmit(self):
+        a = self.pickup().context["a"]
+        self.client.post(reverse("listener_listen", args=[a.pk]), {"screenshot": png()})
+        self.login(self.author)
+        self.client.post(reverse("author_listen", args=[a.pk]), {"action": "reject", "note": "Only 80% shown"})
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.ASSIGNED)
+        self.login(self.listener)
+        self.assertContains(self.client.get(reverse("listener_listen", args=[a.pk])), "Only 80% shown")
+        self.client.post(reverse("listener_listen", args=[a.pk]), {"screenshot": png("again.png")})
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.SUBMITTED)
+
+    def test_proof_image_access(self):
+        a = self.pickup().context["a"]
+        self.client.post(reverse("listener_listen", args=[a.pk]), {"screenshot": png()})
+        url = reverse("proof_image", args=[a.pk])
+        self.assertEqual(self.client.get(url).status_code, 200)  # own listener
+        for stranger in (self.listener2, self.other_author):
+            self.login(stranger)
+            self.assertEqual(self.client.get(url).status_code, 404)
+        self.client.logout()
+        self.assertEqual(self.client.get(url).status_code, 302)  # to login
+
+    def test_cannot_skip_steps(self):
+        a = self.pickup().context["a"]
+        self.client.post(reverse("confirm_payment", args=[a.pk]))
+        self.login(self.author)
+        self.client.post(reverse("author_listen", args=[a.pk]), {"action": "paid"})
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.ASSIGNED)
+
+    def test_cancel_keeps_code_used(self):
+        a = self.pickup().context["a"]
+        self.client.post(reverse("cancel_listen", args=[a.pk]))
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.CANCELLED)
+        self.assertEqual(self.book.free_code_count(), 2)
+
+    def test_cannot_delete_taken_code(self):
+        a = self.pickup().context["a"]
+        self.login(self.author)
+        self.client.post(reverse("author_code_delete", args=[a.promo_code.pk]))
+        self.assertTrue(PromoCode.objects.filter(pk=a.promo_code.pk).exists())
+        free = PromoCode.objects.get(code="CCC-3")
+        self.client.post(reverse("author_code_delete", args=[free.pk]))
+        self.assertFalse(PromoCode.objects.filter(pk=free.pk).exists())
+
+    def test_listener_profile_stats_in_admin(self):
+        a = self.pickup().context["a"]
+        a.status = Assignment.Status.CONFIRMED
+        a.save()
+        admin = User.objects.create_superuser("admin@example.com", "pw-12345!x")
+        self.login(admin)
+        r = self.client.get(reverse("admin:accounts_listener_changelist"))
+        self.assertContains(r, "listener@example.com")
+        self.assertNotContains(r, "author@example.com")
+        self.assertEqual(r.context["cl"].result_list.get(pk=self.listener.pk).n_completed, 1)
+
+
+class AuthTests(TestCase):
+    def test_signup_and_case_insensitive_login(self):
+        r = self.client.post(
+            reverse("signup"),
+            {"email": "New@Example.com", "role": "author", "password1": "a-Long-pass-77", "password2": "a-Long-pass-77"},
+        )
+        self.assertRedirects(r, reverse("home"), target_status_code=302)
+        self.assertTrue(User.objects.get(email="new@example.com").is_author)
+        self.client.logout()
+        self.assertTrue(self.client.login(username="NEW@example.com", password="a-Long-pass-77"))
+
+
+# --- Spotify lookup (no network: pages are built here) ---------------------------------------------
+
+import base64 as _b64
+import json as _json
+from unittest import mock
+
+from django.core.cache import cache
+
+from . import spotify
+
+BOOK_ID = "62ULjBQ8SztvV4W8cuxAd4"
+
+
+def _main_page(entity=None):
+    state = {"entities": {"items": {f"spotify:show:{BOOK_ID}": entity}}} if entity else {}
+    blob = _b64.b64encode(_json.dumps(state).encode()).decode()
+    return (
+        '<meta property="og:title" content="Two Can Play"/>'
+        '<meta property="og:description" content="Ali Hazelwood · Audiobook"/>'
+        '<meta property="og:image" content="https://i.scdn.co/image/og"/>'
+        f'<script id="initialState" type="text/plain">{blob}</script>'
+    )
+
+
+ENTITY = {
+    "__typename": "Audiobook",
+    "name": "Two Can Play",
+    "authorsV2": [{"name": "Ali Hazelwood"}],
+    "narrators": [{"name": "Kelsey Navarro Foster"}],
+    "htmlDescription": "Author(s): Ali Hazelwood<br/>Narrator(s): Kelsey Navarro Foster<br/><p>A spicy&nbsp;romance.</p><p>Second part.Third part, U.S. edition.</p>",
+    "duration": {"totalMilliseconds": 15876556},
+    "coverArt": {"sources": [{"url": "https://i.scdn.co/small", "width": 64}, {"url": "https://i.scdn.co/big", "width": 640}]},
+    "topics": {"items": [{"title": "Romance"}]},
+}
+
+
+class SpotifyParsingTests(TestCase):
+    def test_audiobook_id_formats(self):
+        for url in [
+            f"https://open.spotify.com/show/{BOOK_ID}",
+            f"https://open.spotify.com/show/{BOOK_ID}?si=abc123",
+            f"https://open.spotify.com/intl-it/show/{BOOK_ID}",
+            f"https://open.spotify.com/audiobook/{BOOK_ID}",
+            f"spotify:show:{BOOK_ID}",
+        ]:
+            self.assertEqual(spotify.audiobook_id(url), BOOK_ID, url)
+        for url in ["", "hello", f"https://evil.com/show/{BOOK_ID}", f"https://open.spotify.com.evil.com/show/{BOOK_ID}",
+                    f"https://open.spotify.com/album/{BOOK_ID}"]:
+            self.assertIsNone(spotify.audiobook_id(url), url)
+
+    def test_full_details_from_initial_state(self):
+        with mock.patch.object(spotify, "fetch", return_value=_main_page(ENTITY)) as f:
+            d = spotify.lookup(f"https://open.spotify.com/show/{BOOK_ID}?si=x")
+        f.assert_called_once_with(f"https://open.spotify.com/show/{BOOK_ID}")
+        self.assertEqual(d["title"], "Two Can Play")
+        self.assertEqual(d["byline"], "Ali Hazelwood, narrated by Kelsey Navarro Foster")
+        self.assertEqual(d["description"], "A spicy romance.\n\nSecond part.\n\nThird part, U.S. edition.")
+        self.assertEqual(d["length"], "4h 24m")
+        self.assertEqual(d["cover_url"], "https://i.scdn.co/big")
+        self.assertEqual(d["genre"], "Romance")
+        self.assertEqual(d["spotify_url"], f"https://open.spotify.com/show/{BOOK_ID}")
+
+    def test_falls_back_to_meta_tags(self):
+        with mock.patch.object(spotify, "fetch", return_value=_main_page()):
+            d = spotify.lookup(f"https://open.spotify.com/show/{BOOK_ID}")
+        self.assertEqual((d["title"], d["byline"], d["cover_url"]), ("Two Can Play", "Ali Hazelwood", "https://i.scdn.co/image/og"))
+
+    def test_falls_back_to_embed_when_page_blocked(self):
+        embed = {"props": {"pageProps": {"state": {"data": {"entity": {
+            "isAudiobook": True, "title": "Open", "subtitle": "Andre Agassi",
+            "visualIdentity": {"image": [{"url": "https://x/s", "maxWidth": 64}, {"url": "https://x/l", "maxWidth": 640}]},
+        }}}}}}
+        embed_page = f'<script id="__NEXT_DATA__" type="application/json">{_json.dumps(embed)}</script>'
+        with mock.patch.object(spotify, "fetch", side_effect=[None, embed_page]):
+            d = spotify.lookup(f"https://open.spotify.com/show/{BOOK_ID}")
+        self.assertEqual((d["title"], d["byline"], d["cover_url"]), ("Open", "Andre Agassi", "https://x/l"))
+
+    def test_podcast_is_rejected(self):
+        podcast = '<meta property="og:title" content="A Podcast"/><meta property="og:description" content="Podcast · Someone"/>'
+        with mock.patch.object(spotify, "fetch", side_effect=[podcast, None]):
+            with self.assertRaises(spotify.SpotifyLookupError):
+                spotify.lookup(f"https://open.spotify.com/show/{BOOK_ID}")
+
+
+class SpotifyLookupViewTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.author = User.objects.create_user("a@example.com", "pw-12345!x", role="author")
+        self.url = reverse("spotify_lookup")
+
+    def test_returns_json_and_caches(self):
+        self.client.force_login(self.author)
+        data = {"title": "T", "spotify_url": f"https://open.spotify.com/show/{BOOK_ID}"}
+        with mock.patch.object(spotify, "lookup", return_value=data) as lk:
+            for _ in range(2):
+                r = self.client.get(self.url, {"url": f"https://open.spotify.com/show/{BOOK_ID}"})
+                self.assertEqual(r.json(), data)
+        lk.assert_called_once()
+
+    def test_bad_link_and_lookup_error(self):
+        self.client.force_login(self.author)
+        self.assertEqual(self.client.get(self.url, {"url": "nope"}).status_code, 400)
+        with mock.patch.object(spotify, "lookup", side_effect=spotify.SpotifyLookupError("boom")):
+            r = self.client.get(self.url, {"url": f"https://open.spotify.com/show/{BOOK_ID}"})
+        self.assertEqual((r.status_code, r.json()["error"]), (422, "boom"))
+
+    def test_authors_only(self):
+        listener = User.objects.create_user("l@example.com", "pw-12345!x", role="listener")
+        self.client.force_login(listener)
+        self.assertEqual(self.client.get(self.url, {"url": "x"}).status_code, 403)
+
+
+class SubtitleTests(TestCase):
+    def setUp(self):
+        self.author = User.objects.create_user("s@example.com", "pw-12345!x", role="author")
+        self.client.force_login(self.author)
+
+    def test_split_title(self):
+        from .models import split_title
+
+        self.assertEqual(split_title("Open: An Autobiography"), ("Open", "An Autobiography"))
+        self.assertEqual(split_title("Dune; Book One: Part A"), ("Dune", "Book One: Part A"))
+        self.assertEqual(split_title("Plain Title"), ("Plain Title", ""))
+        self.assertEqual(split_title("Trailing:"), ("Trailing:", ""))
+
+    def test_typed_title_is_split_and_dashboard_shows_title_only(self):
+        self.client.post(reverse("author_book_new"), {
+            "title": "Open: An Autobiography", "reward_amount": "3", "monthly_limit": "5", "is_active": "on", "codes": "C1",
+        })
+        book = Audiobook.objects.get()
+        self.assertEqual((book.title, book.subtitle), ("Open", "An Autobiography"))
+        r = self.client.get(reverse("author_dashboard"))
+        self.assertContains(r, "<h3>Open ")
+        self.assertNotContains(r, "An Autobiography")
+        self.assertContains(self.client.get(reverse("author_book_edit", args=[book.pk])), 'value="An Autobiography"')
+
+    def test_explicit_subtitle_keeps_colon_in_title(self):
+        self.client.post(reverse("author_book_new"), {
+            "title": "Star Wars: Andor", "subtitle": "The Novel", "reward_amount": "3", "monthly_limit": "5",
+        })
+        self.assertEqual(Audiobook.objects.get().title, "Star Wars: Andor")
+
+    def test_lookup_splits_spotify_title(self):
+        page = _main_page({**ENTITY, "name": "Two Can Play: A Novel"})
+        with mock.patch.object(spotify, "fetch", return_value=page):
+            d = spotify.lookup(f"https://open.spotify.com/show/{BOOK_ID}")
+        self.assertEqual((d["title"], d["subtitle"]), ("Two Can Play", "A Novel"))
+
+
+@override_settings(
+    STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "proofs": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": TMP_PROOFS}},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    }
+)
+class AuthorAsListenerTests(TestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user("alice@example.com", "pw-12345!x", role="author", display_name="Alice A")
+        self.bob = User.objects.create_user("bob@example.com", "pw-12345!x", role="author")
+        self.alice_book = Audiobook.objects.create(author=self.alice, title="Alice Book", reward_amount=Decimal("5"))
+        self.bob_book = Audiobook.objects.create(author=self.bob, title="Bob Book", reward_amount=Decimal("5"))
+        for b in (self.alice_book, self.bob_book):
+            PromoCode.objects.create(audiobook=b, code=f"{b.pk}-1")
+        self.client.force_login(self.alice)
+
+    def test_browse_shows_only_other_authors_books_without_reward(self):
+        r = self.client.get(reverse("browse"))
+        self.assertContains(r, "Bob Book")
+        self.assertNotContains(r, "Alice Book")
+        self.assertContains(r, "Author listen · no reward")
+        self.assertNotContains(r, "$5.00 reward")
+
+    def test_cannot_pick_up_own_book(self):
+        r = self.client.post(reverse("pickup", args=[self.alice_book.pk]), follow=True)
+        self.assertContains(r, "can&#x27;t pick up your own audiobook")
+        self.assertFalse(Assignment.objects.exists())
+
+    def test_full_author_listen_without_reward_or_paypal(self):
+        a = self.client.post(reverse("pickup", args=[self.bob_book.pk]), follow=True).context["a"]
+        self.assertEqual(a.reward_amount, 0)
+        self.assertEqual(self.alice.paypal_email, "")
+        self.client.post(reverse("listener_listen", args=[a.pk]), {"screenshot": png(), "review": "Great"})
+        a.refresh_from_db()
+        self.assertEqual((a.status, a.paypal_email), (Assignment.Status.SUBMITTED, ""))
+        # Bob sees an anonymous listen with no reward and no payment step
+        self.client.force_login(self.bob)
+        page = self.client.get(reverse("author_listen", args=[a.pk]))
+        self.assertNotContains(page, "alice@example.com")
+        self.assertNotContains(page, "Alice A")
+        self.assertNotContains(page, "complete_paid")
+        self.client.post(reverse("author_listen", args=[a.pk]), {"action": "complete"})
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.DONE)
+        # Alice's profile now counts it
+        self.client.force_login(self.alice)
+        self.assertEqual(self.client.get(reverse("profile")).context["stats"]["completed"], 1)
+
+    def test_author_still_has_author_pages_and_nav(self):
+        r = self.client.get(reverse("author_dashboard"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, reverse("browse"))
+        self.assertContains(r, reverse("my_listens"))
+
+    def test_admin_listeners_include_authors_who_listened(self):
+        self.client.post(reverse("pickup", args=[self.bob_book.pk]))
+        self.client.force_login(User.objects.create_superuser("root@example.com", "pw-12345!x"))
+        r = self.client.get(reverse("admin:accounts_listener_changelist"))
+        self.assertContains(r, "alice@example.com")
+        self.assertNotContains(r, "bob@example.com")
+        self.assertEqual(r.context["cl"].result_list.get(pk=self.alice.pk).n_open, 1)
+
+
+class ImportSheetTests(TestCase):
+    CSV = (
+        "Promocode Link,Owner,Rating Date,Comments\n"
+        "https://authors-direct.com/spotify/?code=SPOT-AAA,Rick,20 nov 2026,full listen\n"
+        "https://authors-direct.com/spotify/?code=SPOT-BBB,Rick,,\n"
+        "https://authors-direct.com/spotify/?code=SPOT-CCC,Carl,24 nov 2026,full listen\n"
+        "https://authors-direct.com/spotify/?code=SPOT-DDD,Carl,25 nov 2026,full listen\n"
+    )
+
+    def run_import(self, *extra):
+        from django.core.management import call_command
+
+        path = Path(tempfile.mkdtemp()) / "sheet.csv"
+        path.write_text(self.CSV)
+        call_command("import_sheet", str(path), "--listener", "Antonio", *extra, stdout=io.StringIO())
+
+    def test_import_and_rerun(self):
+        self.run_import()
+        self.run_import()  # idempotent
+        rick, carl = User.objects.get(display_name="Rick"), User.objects.get(display_name="Carl")
+        antonio = User.objects.get(display_name="Antonio")
+        self.assertTrue(rick.is_author and carl.is_author and antonio.is_listener)
+        self.assertFalse(rick.has_usable_password())
+        self.assertEqual(PromoCode.objects.count(), 4)
+        self.assertEqual(Assignment.objects.filter(listener=antonio, status="done", imported=True).count(), 3)
+        # two imported listens of the same book by the same person are allowed
+        self.assertEqual(Assignment.objects.filter(audiobook__author=carl, listener=antonio).count(), 2)
+        rick_book = rick.audiobooks.get()
+        self.assertFalse(rick_book.is_active)
+        self.assertEqual(rick_book.free_code_count(), 0)  # the undated code is with Antonio, in progress
+        self.assertTrue(Assignment.objects.filter(promo_code__code__endswith="BBB", status="assigned").exists())
+        a = Assignment.objects.get(promo_code__code__endswith="AAA")
+        self.assertEqual((a.review, a.completed_at.day, a.reward_amount), ("full listen", 20, 0))
+
+    def test_dry_run_saves_nothing(self):
+        self.run_import("--dry-run")
+        self.assertEqual((User.objects.count(), PromoCode.objects.count()), (0, 0))
+
+    def test_link_codes_render_as_redeem_button_and_short_label(self):
+        self.run_import()
+        book = User.objects.get(display_name="Rick").audiobooks.get()
+        book.is_active = True
+        book.save()
+        PromoCode.objects.create(audiobook=book, code="https://authors-direct.com/spotify/?code=SPOT-NEW")
+        listener = User.objects.create_user("x@example.com", "pw-12345!x", role="listener")
+        self.client.force_login(listener)
+        r = self.client.post(reverse("pickup", args=[book.pk]), follow=True)
+        self.assertContains(r, 'href="https://authors-direct.com/spotify/?code=SPOT-NEW"')
+        self.assertContains(r, "<code>SPOT-NEW</code>")
+        self.assertContains(r, "Redeem on Spotify")
+
+    def test_normal_pickups_still_one_per_book(self):
+        from django.db import IntegrityError
+
+        self.run_import()
+        antonio = User.objects.get(display_name="Antonio")
+        book = User.objects.get(display_name="Carl").audiobooks.get()
+        code = PromoCode.objects.create(audiobook=book, code="NEW")
+        normal = dict(audiobook=book, listener=antonio, reward_amount=0)
+        Assignment.objects.create(promo_code=code, **normal)
+        with self.assertRaises(IntegrityError):
+            Assignment.objects.create(promo_code=PromoCode.objects.create(audiobook=book, code="NEW2"), **normal)
+
+
+class ImportWorkbookTests(TestCase):
+    def make_xlsx(self, tabs):
+        import openpyxl
+
+        wb = openpyxl.Workbook()
+        wb.remove(wb.active)
+        for name, rows in tabs.items():
+            ws = wb.create_sheet(name)
+            ws.append(["Promocode Link", "Owner", "Rating Date", "Comments"])
+            for row in rows:
+                ws.append(row)
+        path = Path(tempfile.mkdtemp()) / "ratings.xlsx"
+        wb.save(path)
+        return path
+
+    def run_import(self, path):
+        from django.core.management import call_command
+
+        call_command("import_sheet", str(path), stdout=io.StringIO())
+
+    def test_tabs_are_listeners_and_owners_become_authors(self):
+        from datetime import datetime
+
+        link = "https://authors-direct.com/spotify/?code="
+        path = self.make_xlsx({
+            "Antonio": [[link + "R1", "Rick", datetime(2026, 11, 20), "full listen"], [link + "R2", "Rick", None, None]],
+            "Rick": [[link + "A1", "Antonio", datetime(2026, 11, 23), None]],
+            "Mel": [[link + "A2", "Antonio", None, None], [link + "R3", "Rick", None, None]],
+            "Johnny": [],
+        })
+        self.run_import(path)
+        roles = dict(User.objects.values_list("display_name", "role"))
+        self.assertEqual(roles, {"Antonio": "author", "Rick": "author", "Mel": "listener", "Johnny": "listener"})
+        self.assertEqual(PromoCode.objects.count(), 5)
+        self.assertEqual(Assignment.objects.filter(status="done").count(), 2)
+        self.assertEqual(Assignment.objects.filter(status="assigned").count(), 3)
+        self.assertEqual(Assignment.objects.get(promo_code__code=link + "A2").listener.display_name, "Mel")
+        # imported listens don't eat into the monthly cap
+        self.assertEqual(Audiobook.objects.get(author__display_name="Rick").pickups_this_month(), 0)
+
+    def test_rerun_completes_listens_and_upgrades_listener_to_author(self):
+        from datetime import datetime
+
+        link = "https://authors-direct.com/spotify/?code="
+        # the earlier CSV made Antonio a listener and left Rick's second code free
+        csv_path = Path(tempfile.mkdtemp()) / "a.csv"
+        csv_path.write_text(f"Promocode Link,Owner,Rating Date,Comments\n{link}R2,Rick,,\n")
+        from django.core.management import call_command
+
+        call_command("import_sheet", str(csv_path), "--listener", "Antonio", stdout=io.StringIO())
+        PromoCode.objects.create(audiobook=Audiobook.objects.get(), code=link + "R9")  # free code
+        self.run_import(self.make_xlsx({
+            "Antonio": [[link + "R2", "Rick", datetime(2026, 11, 28), "done now"], [link + "R9", "Rick", None, None]],
+            "Rick": [[link + "A1", "Antonio", None, None]],
+        }))
+        self.assertEqual(Assignment.objects.get(promo_code__code=link + "R2").status, "done")
+        self.assertEqual(Assignment.objects.get(promo_code__code=link + "R9").listener.display_name, "Antonio")
+        self.assertTrue(User.objects.get(display_name="Antonio").is_author)
+
+    def test_conflicts_stop_the_import(self):
+        from django.core.management.base import CommandError
+
+        link = "https://authors-direct.com/spotify/?code="
+        with self.assertRaises(CommandError):
+            self.run_import(self.make_xlsx({"Rick": [[link + "X", "Rick", None, None]]}))  # own book
+        with self.assertRaises(CommandError):
+            self.run_import(self.make_xlsx({"A": [[link + "X", "Rick", None, None]], "B": [[link + "X", "Rick", None, None]]}))
+        self.assertEqual(PromoCode.objects.count(), 0)

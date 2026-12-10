@@ -1,0 +1,91 @@
+from django import forms
+from django.conf import settings
+
+from .models import Audiobook, split_title
+
+
+def parse_codes(text):
+    """One code per line (commas and spaces also separate); duplicates dropped, order kept."""
+    seen = []
+    for chunk in text.replace(",", "\n").split():
+        code = chunk.strip()
+        if code and code not in seen:
+            seen.append(code)
+    return seen
+
+
+class CodesField(forms.CharField):
+    widget = forms.Textarea(attrs={"rows": 6, "placeholder": "ABCD-1234\nEFGH-5678\n…"})
+
+    def clean(self, value):
+        value = super().clean(value)
+        codes = parse_codes(value or "")
+        too_long = [c for c in codes if len(c) > 300]
+        if too_long:
+            raise forms.ValidationError(f"Code too long: {too_long[0][:30]}…")
+        return codes
+
+
+class AudiobookForm(forms.ModelForm):
+    codes = CodesField(
+        label="Promo codes", required=False, help_text="One per line. You can add more later."
+    )
+
+    class Meta:
+        model = Audiobook
+        fields = (
+            "spotify_url", "title", "subtitle", "byline", "description", "genre", "length", "cover_url",
+            "reward_amount", "monthly_limit", "is_active",
+        )
+        widgets = {
+            "description": forms.Textarea(attrs={"rows": 4}),
+            "spotify_url": forms.URLInput(attrs={"placeholder": "https://open.spotify.com/show/…"}),
+        }
+        help_texts = {"spotify_url": "Paste your audiobook's Spotify link and we'll fill in the details below."}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            del self.fields["codes"]
+        self.fields["title"].help_text = "Short title only. Anything after a colon goes to the subtitle."
+
+    def clean(self):
+        data = super().clean()
+        if data.get("title") and not data.get("subtitle"):
+            data["title"], data["subtitle"] = split_title(data["title"])
+        return data
+
+
+class AddCodesForm(forms.Form):
+    codes = CodesField(label="Add promo codes", help_text="One per line. Codes already on this book are skipped.")
+
+
+class RejectForm(forms.Form):
+    note = forms.CharField(
+        label="What's wrong with the proof?",
+        widget=forms.Textarea(attrs={"rows": 3}),
+        max_length=1000,
+        help_text="The listener sees this and can submit a new screenshot.",
+    )
+
+
+class ProofForm(forms.Form):
+    screenshot = forms.ImageField(help_text="Screenshot from the Spotify app showing the book 100% listened.")
+    rating = forms.TypedChoiceField(
+        choices=[("", "No rating")] + [(i, "★" * i) for i in range(5, 0, -1)],
+        coerce=int,
+        empty_value=None,
+        required=False,
+    )
+    review = forms.CharField(
+        widget=forms.Textarea(attrs={"rows": 5}),
+        required=False,
+        max_length=5000,
+        help_text="Optional. Your honest opinion, for the author.",
+    )
+
+    def clean_screenshot(self):
+        f = self.cleaned_data["screenshot"]
+        if f.size > settings.MAX_SCREENSHOT_MB * 1024 * 1024:
+            raise forms.ValidationError(f"The image is larger than {settings.MAX_SCREENSHOT_MB} MB.")
+        return f

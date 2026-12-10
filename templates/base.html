@@ -1,0 +1,46 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ SITE_NAME }}{% endblock %} · {{ SITE_NAME }}</title>
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="{% url 'home' %}"><span class="brand-mark">◉</span> {{ SITE_NAME }}</a>
+      <nav class="nav">
+        {% if user.is_authenticated %}
+          {% if user.is_author %}
+            <a href="{% url 'author_dashboard' %}">My books</a>
+            <a href="{% url 'author_listens' %}">Their listens</a>
+            <span class="nav-sep"></span>
+          {% endif %}
+          {% if user.is_author or user.is_listener %}
+            <a href="{% url 'browse' %}">Find audiobooks</a>
+            <a href="{% url 'my_listens' %}">My listens</a>
+          {% endif %}
+          {% if user.is_staff %}<a href="{% url 'admin:index' %}">Admin</a>{% endif %}
+          <a href="{% url 'profile' %}">Profile</a>
+          <form method="post" action="{% url 'logout' %}" class="inline">{% csrf_token %}<button class="linklike">Log out</button></form>
+        {% else %}
+          <a href="{% url 'login' %}">Log in</a>
+          <a class="btn btn-sm" href="{% url 'signup' %}">Sign up</a>
+        {% endif %}
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    {% if messages %}
+      <div class="messages">
+        {% for m in messages %}<div class="msg msg-{{ m.tags }}">{{ m }}</div>{% endfor %}
+      </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="wrap footer">
+    {{ SITE_NAME }} is not affiliated with Spotify. Rewards are paid by authors directly via PayPal.
+  </footer>
+</body>
+</html>

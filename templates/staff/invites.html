@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Invite links{% endblock %}
+{% block content %}
+<p><a href="{% url 'admin:index' %}">← Admin</a></p>
+<h1>Invite links</h1>
+<p class="muted">Everyone who hasn't set a password yet. Send each person their own link privately: whoever opens it can claim the account. Links work once and expire after 7 days; reload this page for fresh ones.</p>
+<div class="card">
+{% if rows %}
+  <table class="table">
+    <thead><tr><th>Person</th><th>Link</th></tr></thead>
+    <tbody>{% for who, link in rows %}<tr><td>{{ who }}</td><td><input class="copy" readonly value="{{ link }}" onclick="this.select()"></td></tr>{% endfor %}</tbody>
+  </table>
+{% else %}<p>Everyone already has a password.</p>{% endif %}
+</div>
+{% endblock %}

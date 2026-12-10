@@ -1,0 +1,20 @@
+from django.contrib import admin
+from django.urls import include, path
+
+from accounts import staff_views
+from marketplace import views
+
+urlpatterns = [
+    path("", views.home, name="home"),
+    path("admin/tools/import/", staff_views.import_sheet, name="staff_import"),
+    path("admin/tools/invites/", staff_views.invite_links, name="staff_invites"),
+    path("admin/", admin.site.urls),
+    path("accounts/", include("accounts.urls")),
+    path("accounts/", include("django.contrib.auth.urls")),
+    path("author/", include("marketplace.urls_author")),
+    path("listen/", include("marketplace.urls_listener")),
+    path("proofs/<int:pk>/", views.proof_image, name="proof_image"),
+]
+
+admin.site.site_header = "ListenLoop admin"
+admin.site.site_title = "ListenLoop admin"

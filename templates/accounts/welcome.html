@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Welcome{% endblock %}
+{% block content %}
+<div class="card narrow">
+  <h1>Welcome{% if invitee.display_name %}, {{ invitee.display_name }}{% endif %}!</h1>
+  <p class="muted">You've been invited to {{ SITE_NAME }} as {% if invitee.is_author %}an author. You can also listen to other authors' books{% else %}a listener{% endif %}. Set your email and a password to get started.</p>
+  <form method="post">{% csrf_token %}
+    {% include "_form.html" %}
+    <button class="btn">Save and continue</button>
+  </form>
+</div>
+{% endblock %}

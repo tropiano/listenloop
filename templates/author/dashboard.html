@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Your audiobooks</h1>
+  <div class="actions">
+    <a class="btn btn-outline" href="{% url 'browse' %}">Listen to other authors</a>
+    <a class="btn" href="{% url 'author_book_new' %}">+ Add audiobook</a>
+  </div>
+</div>
+
+{% if to_review %}
+<div class="card attention">
+  <h2>Proofs to check <span class="count">{{ to_review|length }}</span></h2>
+  <table class="table">
+    <thead><tr><th>Listen</th><th>Book</th><th>Submitted</th><th>Reward</th><th></th></tr></thead>
+    <tbody>
+    {% for a in to_review %}
+      <tr><td>{{ a.reference }}</td><td>{{ a.audiobook }}</td><td>{{ a.submitted_at|timesince }} ago</td>
+        <td>{% if a.has_reward %}${{ a.reward_amount }}{% else %}—{% endif %}</td>
+        <td class="right"><a class="btn btn-sm" href="{% url 'author_listen' a.pk %}">Review</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if to_pay %}
+<div class="card attention">
+  <h2>Rewards to pay <span class="count">{{ to_pay|length }}</span></h2>
+  <table class="table">
+    <thead><tr><th>Listen</th><th>Book</th><th>PayPal</th><th>Amount</th><th></th></tr></thead>
+    <tbody>
+    {% for a in to_pay %}
+      <tr><td>{{ a.reference }}</td><td>{{ a.audiobook }}</td><td><code>{{ a.paypal_email }}</code></td><td>${{ a.reward_amount }}</td>
+        <td class="right"><a class="btn btn-sm" href="{% url 'author_listen' a.pk %}">Open</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if books %}
+<div class="book-list">
+  {% for b in books %}
+  <a class="card book-row" href="{% url 'author_book' b.pk %}">
+    {% if b.cover_url %}<img class="cover sm" src="{{ b.cover_url }}" alt="">{% else %}<div class="cover sm placeholder">♪</div>{% endif %}
+    <div class="grow">
+      <h3>{{ b.title }} {% if not b.is_active %}<span class="badge badge-muted">hidden</span>{% endif %}</h3>
+      <p class="muted">{% if b.has_reward %}${{ b.reward_amount }} reward{% else %}No reward{% endif %} · max {{ b.monthly_limit }}/month</p>
+    </div>
+    <div class="stats compact">
+      <div class="stat"><b>{{ b.free_codes }}</b><span>of {{ b.total_codes }} codes free</span></div>
+      <div class="stat"><b>{{ b.month_pickups }}/{{ b.monthly_limit }}</b><span>this month</span></div>
+      <div class="stat"><b>{{ b.to_review }}</b><span>to check</span></div>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card empty">
+  <p>No audiobooks yet. Add your first one and paste in your Spotify promo codes.</p>
+  <a class="btn" href="{% url 'author_book_new' %}">Add audiobook</a>
+</div>
+{% endif %}
+{% endblock %}

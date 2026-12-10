@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Profile{% endblock %}
+{% block content %}
+<h1>Your profile</h1>
+<div class="grid-2">
+  <div class="card">
+    <p class="muted">{{ user.email }} · {{ user.get_role_display }}</p>
+    <form method="post">{% csrf_token %}
+      {% include "_form.html" %}
+      <button class="btn">Save</button>
+    </form>
+    <p class="muted small"><a href="{% url 'password_change' %}">Change password</a></p>
+  </div>
+  {% if stats %}
+  <div class="card">
+    <h2>Your listens</h2>
+    <div class="stats">
+      <div class="stat"><b>{{ stats.completed }}</b><span>completed</span></div>
+      <div class="stat"><b>{{ stats.in_progress }}</b><span>in progress</span></div>
+      <div class="stat"><b>{{ stats.awaiting_payment }}</b><span>awaiting payment</span></div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

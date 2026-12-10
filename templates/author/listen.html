@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% load promo %}
+{% block title %}{{ a.reference }}{% endblock %}
+{% block content %}
+<p><a href="{% url 'author_book' a.audiobook.pk %}">← {{ a.audiobook }}</a></p>
+<div class="page-head">
+  <h1>Listen {{ a.reference }}</h1>
+  <span class="badge badge-{{ a.status }} badge-lg">{{ a.get_status_display }}</span>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <dl class="facts">
+      <dt>Promo code</dt><dd><code>{{ a.promo_code.code|promo_label }}</code></dd>
+      <dt>Picked up</dt><dd>{{ a.assigned_at|date:"j M Y, H:i" }}</dd>
+      {% if a.submitted_at %}<dt>Proof submitted</dt><dd>{{ a.submitted_at|date:"j M Y, H:i" }}</dd>{% endif %}
+      {% if a.completed_at %}<dt>Marked complete</dt><dd>{{ a.completed_at|date:"j M Y, H:i" }}</dd>{% endif %}
+      {% if a.paid_at %}<dt>Marked paid</dt><dd>{{ a.paid_at|date:"j M Y, H:i" }}</dd>{% endif %}
+      {% if a.confirmed_at %}<dt>Listener confirmed payment</dt><dd>{{ a.confirmed_at|date:"j M Y, H:i" }}</dd>{% endif %}
+      <dt>Reward</dt><dd>{% if a.has_reward %}${{ a.reward_amount }}{% else %}none{% endif %}</dd>
+      {% if a.author_can_see_paypal %}<dt>PayPal email</dt><dd><code class="big">{{ a.paypal_email }}</code></dd>{% endif %}
+    </dl>
+
+    {% if a.rating or a.review %}
+      <h2>Review</h2>
+      {% if a.rating %}<p class="stars">{% for i in "12345" %}{% if forloop.counter <= a.rating %}★{% else %}☆{% endif %}{% endfor %}</p>{% endif %}
+      {% if a.review %}<blockquote>{{ a.review|linebreaksbr }}</blockquote>{% endif %}
+    {% endif %}
+
+    {% if a.status == "submitted" %}
+      <h2>Your decision</h2>
+      <form method="post" class="actions">{% csrf_token %}
+        {% if a.has_reward %}
+          <p class="muted small">Send <b>${{ a.reward_amount }}</b> to <b>{{ a.paypal_email }}</b> on PayPal, then:</p>
+          <button class="btn" name="action" value="complete_paid">Mark complete &amp; paid</button>
+          <button class="btn btn-outline" name="action" value="complete">Mark complete (pay later)</button>
+        {% else %}
+          <button class="btn" name="action" value="complete">Mark complete</button>
+        {% endif %}
+      </form>
+      <details class="reject">
+        <summary>Proof not OK?</summary>
+        <form method="post">{% csrf_token %}
+          {% include "_form.html" with form=reject_form %}
+          <button class="btn btn-danger" name="action" value="reject">Send back to listener</button>
+        </form>
+      </details>
+    {% elif a.status == "completed" %}
+      <form method="post" class="actions">{% csrf_token %}
+        <p class="muted small">Send <b>${{ a.reward_amount }}</b> to <b>{{ a.paypal_email }}</b> on PayPal, then:</p>
+        <button class="btn" name="action" value="paid">Mark reward as paid</button>
+      </form>
+    {% elif a.status == "assigned" %}
+      <p class="muted">The listener is still listening.{% if a.rejection_note %} You sent their proof back: “{{ a.rejection_note }}”{% endif %}</p>
+    {% elif a.status == "paid" %}
+      <p class="muted">Waiting for the listener to confirm they received the payment.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2>Proof screenshot</h2>
+    {% if a.screenshot %}
+      <a href="{% url 'proof_image' a.pk %}" target="_blank"><img class="proof" src="{% url 'proof_image' a.pk %}" alt="Listen proof"></a>
+    {% else %}
+      <p class="muted">{% if a.imported %}Imported from an earlier spreadsheet: no screenshot.{% else %}No screenshot yet.{% endif %}</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

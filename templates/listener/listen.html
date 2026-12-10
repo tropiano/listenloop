@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% load promo %}
+{% block title %}{{ a.audiobook }}{% endblock %}
+{% block content %}
+<p><a href="{% url 'my_listens' %}">← My listens</a></p>
+<div class="page-head">
+  <div class="book-head">
+    {% if a.audiobook.cover_url %}<img class="cover" src="{{ a.audiobook.cover_url }}" alt="">{% else %}<div class="cover placeholder">♪</div>{% endif %}
+    <div>
+      <h1>{{ a.audiobook.title }}</h1>
+      {% if a.audiobook.byline %}<p class="muted">{{ a.audiobook.byline }}</p>{% endif %}
+      {% if a.has_reward %}<p class="reward">${{ a.reward_amount }} reward</p>{% endif %}
+    </div>
+  </div>
+  <span class="badge badge-{{ a.status }} badge-lg">{{ a.get_status_display }}</span>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h2>Your promo code</h2>
+    <p class="promo"><code>{{ a.promo_code.code|promo_label }}</code></p>
+    {% if a.promo_code.code|promo_link %}
+      <p><a class="btn" href="{{ a.promo_code.code|promo_link }}" target="_blank" rel="noopener">Redeem on Spotify ↗</a></p>
+    {% endif %}
+    <ol class="steps">
+      <li>Redeem the code {% if a.promo_code.code|promo_link %}with the button above{% else %}in Spotify{% endif %} to unlock the audiobook.{% if a.audiobook.spotify_url %} <a href="{{ a.audiobook.spotify_url }}" target="_blank" rel="noopener">Open the book on Spotify ↗</a>{% endif %}</li>
+      <li>Listen to the end.</li>
+      <li>Take a screenshot showing the book 100% listened and upload it here.</li>
+      {% if a.has_reward %}<li>The author checks it and sends ${{ a.reward_amount }} to your PayPal.</li>{% endif %}
+    </ol>
+    {% if a.status == "assigned" %}
+      <form method="post" action="{% url 'cancel_listen' a.pk %}" onsubmit="return confirm('Cancel this listen? You cannot pick up this book again.')">{% csrf_token %}
+        <button class="linklike danger small">I won't finish this book</button>
+      </form>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    {% if a.status == "assigned" %}
+      {% if a.rejection_note %}
+        <div class="msg msg-error"><b>The author sent your proof back:</b> {{ a.rejection_note }}</div>
+      {% endif %}
+      <h2>Submit your proof</h2>
+      {% if needs_paypal %}
+        <div class="msg msg-warning">This book has a reward. <a href="{% url 'profile' %}">Add your PayPal email</a> before you submit, so the author can pay you.</div>
+      {% endif %}
+      <form method="post" enctype="multipart/form-data">{% csrf_token %}
+        {% include "_form.html" %}
+        <button class="btn" {% if needs_paypal %}disabled{% endif %}>Submit proof</button>
+      </form>
+    {% else %}
+      {% if a.status == "submitted" %}
+        <p>Thanks! The author will check your proof soon.{% if a.has_reward %} Your reward goes to <b>{{ a.paypal_email }}</b>.{% endif %}</p>
+      {% elif a.status == "completed" %}
+        <p>The author approved your listen and will send ${{ a.reward_amount }} to <b>{{ a.paypal_email }}</b>.</p>
+      {% elif a.status == "paid" %}
+        <p>The author says they sent <b>${{ a.reward_amount }}</b> to <b>{{ a.paypal_email }}</b>. Check your PayPal, then confirm:</p>
+        <form method="post" action="{% url 'confirm_payment' a.pk %}">{% csrf_token %}<button class="btn">I received the payment</button></form>
+      {% elif a.status == "confirmed" %}
+        <p>All done. You confirmed the payment on {{ a.confirmed_at|date:"j M Y" }}. Thank you!</p>
+      {% elif a.status == "done" %}
+        <p>All done. The author marked your listen complete. Thank you!</p>
+      {% elif a.status == "cancelled" %}
+        <p class="muted">You cancelled this listen.</p>
+      {% endif %}
+      {% if a.imported %}<p class="muted small">Imported from an earlier spreadsheet.</p>{% endif %}
+      {% if a.screenshot %}
+        <h2>Your proof</h2>
+        <img class="proof" src="{% url 'proof_image' a.pk %}" alt="Your proof">
+      {% endif %}
+      {% if a.rating or a.review %}
+        <h2>Your review</h2>
+        {% if a.rating %}<p class="stars">{% for i in "12345" %}{% if forloop.counter <= a.rating %}★{% else %}☆{% endif %}{% endfor %}</p>{% endif %}
+        {% if a.review %}<blockquote>{{ a.review|linebreaksbr }}</blockquote>{% endif %}
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
