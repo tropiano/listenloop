@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Statistics{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{% if user.is_staff %}Book statistics{% else %}Your book statistics{% endif %}</h1></div>
+<div class="stats card">
+  <div class="stat"><b>{{ totals.picked_up }}</b><span>codes picked up</span></div>
+  <div class="stat"><b>{{ totals.completed }}</b><span>listens completed</span></div>
+  <div class="stat"><b>{% if totals.completion_rate is not None %}{{ totals.completion_rate }}%{% else %}–{% endif %}</b><span>completion rate</span></div>
+  <div class="stat"><b>{{ totals.with_feedback }}</b><span>with feedback</span></div>
+  <div class="stat"><b>{{ totals.codes_free }}</b><span>codes still free</span></div>
+</div>
+<div class="card table-wrap">
+{% if books %}
+  <table class="table stats-table">
+    <thead><tr>
+      <th>Book</th>
+      <th class="num" title="Promo codes added">Codes</th>
+      <th class="num" title="Codes not picked up yet">Free</th>
+      <th class="num" title="Codes picked up by listeners">Picked up</th>
+      <th class="num">Completed</th>
+      <th class="num">In progress</th>
+      <th class="num" title="Listeners who stopped">Stopped</th>
+      <th class="num" title="Completed ÷ picked up">Completion</th>
+      <th class="num" title="Listens with a review or rating">Feedback</th>
+      <th class="num">Avg rating</th>
+      <th>Last pick-up</th>
+    </tr></thead>
+    <tbody>
+    {% for b in books %}
+      <tr>
+        <td><a href="{% url 'author_book' b.pk %}">{{ b.title }}</a>{% if user.is_staff %}<br><small class="muted">{{ b.author }}</small>{% endif %}</td>
+        <td class="num">{{ b.codes_total|default:0 }}</td>
+        <td class="num">{{ b.codes_free|default:0 }}</td>
+        <td class="num">{{ b.picked_up }}</td>
+        <td class="num"><b>{{ b.completed }}</b></td>
+        <td class="num">{{ b.in_progress }}</td>
+        <td class="num">{{ b.cancelled }}</td>
+        <td class="num">{% if b.completion_rate is not None %}{{ b.completion_rate }}%{% else %}–{% endif %}</td>
+        <td class="num">{{ b.with_feedback }}</td>
+        <td class="num">{% if b.avg_rating %}{{ b.avg_rating|floatformat:1 }} ★{% else %}–{% endif %}</td>
+        <td>{{ b.last_pickup|date:"j M Y"|default:"–" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% else %}<p class="muted">No audiobooks yet.</p>{% endif %}
+</div>
+<p class="muted small">“Picked up” counts promo codes handed to listeners through the site or imported from the spreadsheet; whether the code was then redeemed in Spotify isn't visible to us. “Feedback” is a listen with a written review or a star rating.</p>
+{% endblock %}

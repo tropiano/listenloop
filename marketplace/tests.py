@@ -813,3 +813,110 @@ class ListenCountTests(TestCase):
         self.assertContains(r, "listens completed")
         r = self.client.get(reverse("author_book", args=[book.pk]))
         self.assertEqual((r.context["listens_done"], r.context["listens_open"]), (4, 2))
+
+
+class DeleteStopAndStatsTests(TestCase):
+    def setUp(self):
+        self.author = User.objects.create_user("da@example.com", "pw-12345!x", role="author", display_name="Dee")
+        self.other = User.objects.create_user("do@example.com", "pw-12345!x", role="author")
+        self.book = Audiobook.objects.create(
+            author=self.author, title="Busy Book", spotify_url=f"https://open.spotify.com/show/{BOOK_ID}"
+        )
+        self.listeners = [
+            User.objects.create_user(f"dl{i}@example.com", "pw-12345!x", role="listener", display_name=f"L{i}")
+            for i in range(4)
+        ]
+        spec = [("done", "Great", 5), ("done", "", 3), ("assigned", "", None), ("cancelled", "", None)]
+        self.listens = []
+        for i, (status, review, rating) in enumerate(spec):
+            code = PromoCode.objects.create(audiobook=self.book, code=f"D{i}")
+            self.listens.append(Assignment.objects.create(
+                audiobook=self.book, promo_code=code, listener=self.listeners[i], reward_amount=3,
+                status=status, review=review, rating=rating,
+            ))
+        PromoCode.objects.create(audiobook=self.book, code="FREE1")
+        self.empty_book = Audiobook.objects.create(author=self.author, title="Empty Book")
+        PromoCode.objects.create(audiobook=self.empty_book, code="E1")
+
+    # --- delete ---------------------------------------------------------------------------------
+
+    def test_delete_unused_book_removes_it(self):
+        self.client.force_login(self.author)
+        self.client.post(reverse("author_book_delete", args=[self.empty_book.pk]))
+        self.assertFalse(Audiobook.objects.filter(pk=self.empty_book.pk).exists())
+        self.assertFalse(PromoCode.objects.filter(code="E1").exists())
+
+    def test_delete_book_with_listens_keeps_history(self):
+        self.client.force_login(self.author)
+        r = self.client.post(reverse("author_book_delete", args=[self.book.pk]), follow=True)
+        self.assertContains(r, "1 listen in progress were cancelled")
+        self.assertNotContains(r, "Busy Book</h3>")
+        self.book.refresh_from_db()
+        self.assertIsNotNone(self.book.deleted_at)
+        self.assertIsNone(self.book.spotify_id)
+        self.assertFalse(PromoCode.objects.filter(code="FREE1").exists())
+        statuses = [a.status for a in Assignment.objects.filter(audiobook=self.book).order_by("promo_code__code")]
+        self.assertEqual(statuses, ["done", "done", "cancelled", "cancelled"])
+        self.assertEqual(Assignment.objects.get(pk=self.listens[2].pk).cancel_reason, "The author removed this audiobook.")
+        self.assertEqual(mail.outbox[-1].to, ["dl2@example.com"])
+        # gone for the author, still in the listener's history
+        self.assertEqual(self.client.get(reverse("author_book", args=[self.book.pk])).status_code, 404)
+        self.client.force_login(self.listeners[0])
+        self.assertContains(self.client.get(reverse("my_listens")), "Busy Book")
+        # the Spotify link can be added again
+        self.client.force_login(self.author)
+        self.client.post(reverse("author_book_new"), {
+            "title": "Busy Again", "reward_amount": "3", "monthly_limit": "5",
+            "spotify_url": f"https://open.spotify.com/show/{BOOK_ID}",
+        })
+        self.assertEqual(Audiobook.objects.get(title="Busy Again").spotify_id, BOOK_ID)
+
+    def test_only_owner_or_staff_can_delete(self):
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.post(reverse("author_book_delete", args=[self.book.pk])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("author_book_delete", args=[self.book.pk])).status_code, 405)
+
+    # --- stop listening ---------------------------------------------------------------------------
+
+    def test_listener_stops_with_reason_and_author_sees_it(self):
+        a = self.listens[2]
+        self.client.force_login(self.listeners[2])
+        page = self.client.get(reverse("listener_listen", args=[a.pk]))
+        self.assertContains(page, "Stop listening")
+        self.client.post(reverse("cancel_listen", args=[a.pk]), {"reason": "Not my genre"})
+        a.refresh_from_db()
+        self.assertEqual((a.status, a.cancel_reason), ("cancelled", "Not my genre"))
+        self.assertEqual(mail.outbox[-1].to, ["da@example.com"])
+        self.assertIn("Not my genre", mail.outbox[-1].body)
+        self.assertNotIn("dl2@example.com", mail.outbox[-1].body)
+        self.client.force_login(self.author)
+        self.assertContains(self.client.get(reverse("author_listen", args=[a.pk])), "Not my genre")
+
+    # --- statistics -------------------------------------------------------------------------------
+
+    def test_author_book_stats(self):
+        self.client.force_login(self.author)
+        r = self.client.get(reverse("author_stats"))
+        b = next(x for x in r.context["books"] if x.pk == self.book.pk)
+        self.assertEqual(
+            (b.codes_total, b.codes_free, b.picked_up, b.completed, b.in_progress, b.cancelled, b.with_feedback),
+            (5, 1, 4, 2, 1, 1, 2),
+        )
+        self.assertEqual((b.avg_rating, b.completion_rate), (4.0, 50))
+        self.assertEqual(r.context["totals"]["codes_total"], 6)
+        self.client.force_login(self.other)
+        self.assertNotContains(self.client.get(reverse("author_stats")), "Busy Book")
+
+    def test_listener_stats_staff_only(self):
+        url = reverse("staff_listener_stats")
+        self.client.force_login(self.listeners[0])
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.client.force_login(self.author)
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.client.force_login(User.objects.create_superuser("sa@example.com", "pw-12345!x"))
+        r = self.client.get(url + "?sort=-with_feedback")
+        rows = {u.display_name: u for u in r.context["rows"]}
+        self.assertEqual((rows["L0"].completed, rows["L0"].with_feedback, rows["L0"].avg_rating), (1, 1, 5.0))
+        self.assertEqual((rows["L3"].cancelled, rows["L3"].completion_rate), (1, 0))
+        self.assertEqual(r.context["rows"][0].display_name, "L0")  # sorted by feedback
+        self.assertContains(r, "Listener statistics")

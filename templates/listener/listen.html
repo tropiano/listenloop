@@ -29,9 +29,15 @@
       {% if a.has_reward %}<li>The author checks it and sends ${{ a.reward_amount }} to your PayPal.</li>{% endif %}
     </ol>
     {% if a.status == "assigned" %}
-      <form method="post" action="{% url 'cancel_listen' a.pk %}" onsubmit="return confirm('Cancel this listen? You cannot pick up this book again.')">{% csrf_token %}
-        <button class="linklike danger small">I won't finish this book</button>
-      </form>
+      <details class="reject stop">
+        <summary>Don't want to finish this book?</summary>
+        <p class="muted small">You can stop at any time, even after redeeming the code. The book stays in your Spotify library, but you won't be able to pick it up here again.</p>
+        <form method="post" action="{% url 'cancel_listen' a.pk %}" onsubmit="return confirm('Stop listening to this book?')">{% csrf_token %}
+          <div class="field"><label for="reason">Why? (optional, the author sees this)</label>
+            <textarea name="reason" id="reason" rows="2" maxlength="500" placeholder="e.g. not my genre, the narration didn't work for me"></textarea></div>
+          <button class="btn btn-danger btn-sm">Stop listening</button>
+        </form>
+      </details>
     {% endif %}
   </div>
 
@@ -61,7 +67,7 @@
       {% elif a.status == "done" %}
         <p>All done. The author marked your listen complete. Thank you!</p>
       {% elif a.status == "cancelled" %}
-        <p class="muted">You cancelled this listen.</p>
+        <p class="muted">This listen was stopped{% if a.cancelled_at %} on {{ a.cancelled_at|date:"j M Y" }}{% endif %}.{% if a.cancel_reason %} “{{ a.cancel_reason }}”{% endif %}</p>
       {% endif %}
       {% if a.imported %}<p class="muted small">Imported from an earlier spreadsheet.</p>{% endif %}
       {% if a.screenshot %}

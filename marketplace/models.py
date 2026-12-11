@@ -7,7 +7,7 @@ from django.conf import settings
 from django.core.files.storage import storages
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-from django.db.models import Count, F, Q
+from django.db.models import Avg, Count, F, Max, Q
 from django.utils import timezone
 
 
@@ -61,10 +61,15 @@ class AudiobookQuerySet(models.QuerySet):
             ),
         )
 
+    def live(self):
+        """Books that haven't been removed by their author."""
+        return self.filter(deleted_at__isnull=True)
+
     def available(self):
         """Books a listener can pick up right now: active, a free code, and under the monthly limit."""
         return (
-            self.filter(is_active=True)
+            self.live()
+            .filter(is_active=True)
             .with_stats()
             .filter(free_codes__gt=0, month_pickups__lt=F("monthly_limit"))
         )
@@ -103,6 +108,9 @@ class Audiobook(models.Model):
     is_active = models.BooleanField("listed", default=True, help_text="Untick to hide the book from listeners.")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    deleted_at = models.DateTimeField(
+        null=True, blank=True, help_text="Removed by its author: hidden everywhere, past listens kept."
+    )
 
     objects = AudiobookQuerySet.as_manager()
 
@@ -116,7 +124,7 @@ class Audiobook(models.Model):
         # Keep the Spotify ID and link in step: the link wins when it is a Spotify audiobook link.
         from .spotify import audiobook_id, canonical_url
 
-        found = audiobook_id(self.spotify_url) if self.spotify_url else None
+        found = audiobook_id(self.spotify_url) if self.spotify_url and not self.deleted_at else None
         if found:
             self.spotify_id = found
         elif self.spotify_id and not self.spotify_url:
@@ -134,6 +142,29 @@ class Audiobook(models.Model):
 
     def free_code_count(self):
         return self.promo_codes.filter(assignment__isnull=True, is_void=False).count()
+
+    def remove(self):
+        """Delete the book. If anyone has picked it up, keep it (hidden) so their listen history survives:
+        listens in progress are cancelled, unused codes deleted, and the Spotify link freed for re-adding.
+        Returns the listens that were cancelled, so their listeners can be told."""
+        from django.db import transaction
+
+        with transaction.atomic():
+            if not self.assignments.exists():
+                self.delete()
+                return []
+            cancelled = list(self.assignments.filter(status__in=Assignment.OPEN_STATUSES).select_related("listener"))
+            for a in cancelled:
+                a.status = Assignment.Status.CANCELLED
+                a.cancelled_at = timezone.now()
+                a.cancel_reason = "The author removed this audiobook."
+                a.save()
+            self.promo_codes.filter(assignment__isnull=True).delete()
+            self.deleted_at = timezone.now()
+            self.is_active = False
+            self.spotify_id = None
+            self.save()
+            return cancelled
 
 
 class PromoCode(models.Model):
@@ -182,6 +213,7 @@ class Assignment(models.Model):
     review = models.TextField(blank=True)
     paypal_email = models.EmailField(blank=True, help_text="Copied from the listener's profile at submission.")
     rejection_note = models.TextField(blank=True)
+    cancel_reason = models.CharField(max_length=500, blank=True)
     imported = models.BooleanField(default=False, help_text="Recorded from an earlier spreadsheet, not done on the site.")
 
     assigned_at = models.DateTimeField(default=timezone.now)
@@ -278,11 +310,16 @@ class Assignment(models.Model):
         self.confirmed_at = timezone.now()
         self.save()
 
-    def cancel(self):
-        """Listener gives up. The code stays used: it was revealed and may already be redeemed."""
+    @property
+    def has_feedback(self):
+        return bool(self.review.strip()) or self.rating is not None
+
+    def cancel(self, reason=""):
+        """Listener stops listening. The code stays used: it was revealed and may already be redeemed."""
         self._require(self.Status.ASSIGNED)
         self.status = self.Status.CANCELLED
         self.cancelled_at = timezone.now()
+        self.cancel_reason = reason.strip()[:500]
         self.save()
 
 
@@ -298,3 +335,48 @@ def listener_stats(user):
         cancelled=Count("id", filter=Q(status=Assignment.Status.CANCELLED)),
         awaiting_payment=Count("id", filter=Q(status__in=[Assignment.Status.COMPLETED, Assignment.Status.PAID])),
     )
+
+
+# --- statistics -----------------------------------------------------------------------------------
+
+def _listen_counts(prefix=""):
+    """Count aggregates over assignments; prefix is the path to them ("" or "assignments__")."""
+
+    def q(**kw):
+        return Q(**{prefix + k: v for k, v in kw.items()})
+
+    feedback = ~q(review="") | q(rating__isnull=False)
+    rel = prefix.rstrip("_") or "id"
+    return {
+        "picked_up": Count(rel, distinct=True),
+        "completed": Count(rel, filter=q(status__in=Assignment.SUCCESS_STATUSES), distinct=True),
+        "in_progress": Count(rel, filter=q(status__in=Assignment.OPEN_STATUSES), distinct=True),
+        "cancelled": Count(rel, filter=q(status=Assignment.Status.CANCELLED), distinct=True),
+        "with_feedback": Count(rel, filter=feedback, distinct=True),
+        "avg_rating": Avg(prefix + "rating"),
+    }
+
+
+def book_stats(books):
+    """Per-book statistics for the author statistics page."""
+    from django.db.models import OuterRef, Subquery
+
+    def count_codes(**filters):
+        return Subquery(
+            PromoCode.objects.filter(audiobook=OuterRef("pk"), **filters)
+            .values("audiobook")
+            .annotate(n=Count("id"))
+            .values("n")[:1]
+        )
+
+    return books.annotate(
+        codes_total=count_codes(),
+        codes_free=count_codes(assignment__isnull=True, is_void=False),
+        last_pickup=Max("assignments__assigned_at"),
+        **_listen_counts("assignments__"),
+    )
+
+
+def listener_table(users):
+    """Per-listener statistics for staff."""
+    return users.annotate(last_activity=Max("assignments__assigned_at"), **_listen_counts("assignments__"))

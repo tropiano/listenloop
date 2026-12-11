@@ -4,6 +4,8 @@
   <table style="width:100%"><caption>ListenLoop tools</caption>
     <tr><th scope="row"><a href="{% url 'staff_import' %}">Import ratings spreadsheet</a></th><td>Upload the .xlsx to add codes and listens</td></tr>
     <tr><th scope="row"><a href="{% url 'staff_invites' %}">Invite links</a></th><td>Set-password links for people without a password</td></tr>
+    <tr><th scope="row"><a href="{% url 'staff_listener_stats' %}">Listener statistics</a></th><td>Pick-ups, completions and feedback per listener</td></tr>
+    <tr><th scope="row"><a href="{% url 'author_stats' %}">Book statistics</a></th><td>Codes, pick-ups, completions and feedback per book</td></tr>
   </table>
 </div>
 {{ block.super }}

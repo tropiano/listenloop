@@ -15,7 +15,13 @@
       </p>
     </div>
   </div>
-  <a class="btn btn-outline" href="{% url 'author_book_edit' book.pk %}">Edit</a>
+  <div class="actions">
+    <a class="btn btn-outline" href="{% url 'author_book_edit' book.pk %}">Edit</a>
+    <form method="post" action="{% url 'author_book_delete' book.pk %}" class="inline"
+          onsubmit="return confirm({% if listens_done or listens_open %}'Delete this audiobook? It disappears for you and for listeners. {{ listens_open }} listen(s) in progress will be cancelled; completed listens stay in the listeners\' history.'{% else %}'Delete this audiobook and its promo codes? This can\'t be undone.'{% endif %})">
+      {% csrf_token %}<button class="btn btn-danger">Delete</button>
+    </form>
+  </div>
 </div>
 
 <div class="stats card">

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Listener statistics{% endblock %}
+{% block content %}
+<p><a href="{% url 'admin:index' %}">← Admin</a></p>
+<div class="page-head"><h1>Listener statistics</h1><span class="muted">{{ rows|length }} listener{{ rows|pluralize }}, staff only</span></div>
+{% load listener_sort %}
+<div class="card table-wrap">
+{% if rows %}
+  <table class="table stats-table">
+    <thead><tr>
+      <th>{% sort_link "name" "Listener" sort %}</th>
+      <th>Role</th>
+      <th class="num">{% sort_link "picked_up" "Picked up" sort %}</th>
+      <th class="num">{% sort_link "completed" "Completed" sort %}</th>
+      <th class="num">In progress</th>
+      <th class="num">{% sort_link "cancelled" "Stopped" sort %}</th>
+      <th class="num">Completion</th>
+      <th class="num">{% sort_link "with_feedback" "Feedback" sort %}</th>
+      <th class="num">Avg rating</th>
+      <th>{% sort_link "last_activity" "Last pick-up" sort %}</th>
+      <th></th>
+    </tr></thead>
+    <tbody>
+    {% for u in rows %}
+      <tr>
+        <td>{{ u.display_name|default:u.email }}<br><small class="muted">{% if u.has_placeholder_email %}not signed up yet{% else %}{{ u.email }}{% endif %}</small></td>
+        <td>{{ u.get_role_display }}</td>
+        <td class="num">{{ u.picked_up }}</td>
+        <td class="num"><b>{{ u.completed }}</b></td>
+        <td class="num">{{ u.in_progress }}</td>
+        <td class="num">{{ u.cancelled }}</td>
+        <td class="num">{% if u.completion_rate is not None %}{{ u.completion_rate }}%{% else %}–{% endif %}</td>
+        <td class="num">{{ u.with_feedback }}</td>
+        <td class="num">{% if u.avg_rating %}{{ u.avg_rating|floatformat:1 }} ★{% else %}–{% endif %}</td>
+        <td>{{ u.last_activity|date:"j M Y"|default:"–" }}</td>
+        <td><a href="{% url 'admin:accounts_listener_change' u.pk %}">history</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% else %}<p class="muted">No listeners yet.</p>{% endif %}
+</div>
+<p class="muted small">Includes authors who listen to other authors' books. Completion = completed ÷ picked up. Feedback = listens with a written review or a star rating.</p>
+{% endblock %}

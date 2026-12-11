@@ -15,10 +15,13 @@
           {% if user.is_staff %}
             <a href="{% url 'author_dashboard' %}">All books</a>
             <a href="{% url 'author_listens' %}">All listens</a>
+            <a href="{% url 'author_stats' %}">Book stats</a>
+            <a href="{% url 'staff_listener_stats' %}">Listener stats</a>
             <span class="nav-sep"></span>
           {% elif user.is_author %}
             <a href="{% url 'author_dashboard' %}">My books</a>
             <a href="{% url 'author_listens' %}">Their listens</a>
+            <a href="{% url 'author_stats' %}">Statistics</a>
             <span class="nav-sep"></span>
           {% endif %}
           {% if user.is_author or user.is_listener %}

@@ -199,3 +199,7 @@ img.proof { max-width: 100%; max-height: 640px; border-radius: 10px; border: 1px
 .page-head .actions { margin: 0; }
 pre.log { white-space: pre-wrap; font: .85rem/1.5 ui-monospace, Menlo, monospace; background: #f6f7f9; padding: 12px; border-radius: 8px; max-height: 480px; overflow: auto; }
 input.copy { width: 100%; font: .82rem ui-monospace, Menlo, monospace; padding: .45em .6em; border: 1px solid var(--line); border-radius: 8px; background: #fafafa; }
+.table-wrap { overflow-x: auto; }
+.stats-table th.num, .stats-table td.num { text-align: right; white-space: nowrap; }
+.stats-table th a { color: inherit; }
+details.stop summary { color: var(--ink-2); font-size: .92rem; }

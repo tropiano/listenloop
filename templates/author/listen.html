@@ -54,6 +54,8 @@
       <p class="muted">The listener is still listening.{% if a.rejection_note %} You sent their proof back: “{{ a.rejection_note }}”{% endif %}</p>
     {% elif a.status == "paid" %}
       <p class="muted">Waiting for the listener to confirm they received the payment.</p>
+    {% elif a.status == "cancelled" %}
+      <p class="muted">The listener stopped listening{% if a.cancelled_at %} on {{ a.cancelled_at|date:"j M Y" }}{% endif %}.{% if a.cancel_reason %}<br>Reason: “{{ a.cancel_reason }}”{% endif %}</p>
     {% endif %}
   </div>
 

@@ -48,3 +48,24 @@ def invite_links(request):
             who, link = line.rsplit(": ", 1)
             rows.append((who, link))
     return render(request, "staff/invites.html", {"rows": rows})
+
+
+@staff_member_required
+def listener_stats(request):
+    from django.db.models import Exists, OuterRef, Q
+
+    from accounts.models import User
+    from marketplace.models import Assignment, listener_table
+
+    people = User.objects.filter(
+        Q(role=User.Role.LISTENER) | Exists(Assignment.objects.filter(listener=OuterRef("pk")))
+    )
+    sort = request.GET.get("sort", "-completed")
+    allowed = {"name": "display_name", "completed": "completed", "picked_up": "picked_up", "cancelled": "cancelled",
+               "with_feedback": "with_feedback", "last_activity": "last_activity"}
+    field = allowed.get(sort.lstrip("-"), "completed")
+    order = ("-" if sort.startswith("-") else "") + field
+    rows = list(listener_table(people).order_by(order, "display_name", "email"))
+    for u in rows:
+        u.completion_rate = round(100 * u.completed / u.picked_up) if u.picked_up else None
+    return render(request, "staff/listeners.html", {"rows": rows, "sort": sort})

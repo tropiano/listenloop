@@ -13,7 +13,7 @@ from django.views.decorators.http import require_POST
 
 from . import services, spotify
 from .forms import AddCodesForm, AudiobookForm, ProofForm, RejectForm
-from .models import Assignment, Audiobook, InvalidTransition, PromoCode, month_start
+from .models import Assignment, Audiobook, InvalidTransition, PromoCode, book_stats, month_start
 
 
 def role_required(*roles, allow_staff=False):
@@ -73,10 +73,10 @@ def proof_image(request, pk):
 
 @author_required
 def author_dashboard(request):
-    books = mine(Audiobook.objects.select_related("author"), request.user).with_stats()
+    books = mine(Audiobook.objects.live().select_related("author"), request.user).with_stats()
     if request.user.is_staff:
         books = books.order_by("author__display_name", "author__email", "-created_at")
-    listens = mine(Assignment.objects.all(), request.user, "audiobook__author")
+    listens = mine(Assignment.objects.filter(audiobook__deleted_at__isnull=True), request.user, "audiobook__author")
     to_review = (
         listens.filter(status=Assignment.Status.SUBMITTED)
         .select_related("audiobook__author")
@@ -116,7 +116,7 @@ def book_create(request):
 
 @author_required
 def book_edit(request, pk):
-    book = get_object_or_404(mine(Audiobook.objects.all(), request.user), pk=pk)
+    book = get_object_or_404(mine(Audiobook.objects.live(), request.user), pk=pk)
     form = AudiobookForm(request.POST or None, instance=book)
     if request.method == "POST" and form.is_valid():
         form.save()
@@ -127,7 +127,7 @@ def book_edit(request, pk):
 
 @author_required
 def book_detail(request, pk):
-    book = get_object_or_404(mine(Audiobook.objects.all(), request.user), pk=pk)
+    book = get_object_or_404(mine(Audiobook.objects.live(), request.user), pk=pk)
     form = AddCodesForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         added, skipped = _add_codes(book, form.cleaned_data["codes"])
@@ -174,8 +174,43 @@ def spotify_lookup(request):
 
 @author_required
 @require_POST
+def book_delete(request, pk):
+    book = get_object_or_404(mine(Audiobook.objects.live(), request.user), pk=pk)
+    title = str(book)
+    cancelled = book.remove()
+    for a in cancelled:
+        services.notify_listener(
+            request, a, "An audiobook was removed",
+            f"The author removed “{title}”, so your listen has been cancelled. Sorry about that!",
+        )
+    msg = f"“{title}” deleted."
+    if cancelled:
+        msg += f" {len(cancelled)} listen{'s' if len(cancelled) != 1 else ''} in progress were cancelled."
+    messages.success(request, msg)
+    return redirect("author_dashboard")
+
+
+@author_required
+def author_stats(request):
+    books = list(
+        book_stats(mine(Audiobook.objects.live().select_related("author"), request.user)).order_by(
+            "author__display_name", "title"
+        )
+    )
+    keys = ["codes_total", "codes_free", "picked_up", "completed", "in_progress", "cancelled", "with_feedback"]
+    totals = {k: sum(getattr(b, k) or 0 for b in books) for k in keys}
+    for b in books:
+        b.completion_rate = round(100 * b.completed / b.picked_up) if b.picked_up else None
+    totals["completion_rate"] = round(100 * totals["completed"] / totals["picked_up"]) if totals["picked_up"] else None
+    return render(request, "author/stats.html", {"books": books, "totals": totals})
+
+
+@author_required
+@require_POST
 def code_delete(request, pk):
-    code = get_object_or_404(mine(PromoCode.objects.all(), request.user, "audiobook__author"), pk=pk)
+    code = get_object_or_404(
+        mine(PromoCode.objects.filter(audiobook__deleted_at__isnull=True), request.user, "audiobook__author"), pk=pk
+    )
     if code.is_taken:
         messages.error(request, "This code has been picked up and can't be removed.")
     else:
@@ -239,7 +274,7 @@ def author_listen(request, pk):
 
 @author_required
 def author_listens(request):
-    qs = mine(Assignment.objects.all(), request.user, "audiobook__author").select_related(
+    qs = mine(Assignment.objects.filter(audiobook__deleted_at__isnull=True), request.user, "audiobook__author").select_related(
         "audiobook__author", "promo_code"
     )
     status = request.GET.get("status")
@@ -337,10 +372,11 @@ def confirm_payment(request, pk):
 @listener_required
 @require_POST
 def cancel_listen(request, pk):
-    a = get_object_or_404(Assignment, pk=pk, listener=request.user)
+    a = get_object_or_404(Assignment.objects.select_related("audiobook__author"), pk=pk, listener=request.user)
     try:
-        a.cancel()
-        messages.success(request, "Listen cancelled.")
+        a.cancel(request.POST.get("reason", ""))
+        messages.success(request, f"You've stopped listening to “{a.audiobook}”.")
+        services.notify_author_stopped(request, a)
     except InvalidTransition as e:
         messages.error(request, str(e))
     return redirect("my_listens")

@@ -20,7 +20,7 @@ def pick_up(listener, audiobook_id):
         # Locking the book row serialises pick-ups of the same book, so two listeners
         # can never get the same code and the monthly limit cannot be overshot.
         try:
-            book = Audiobook.objects.select_for_update().get(pk=audiobook_id, is_active=True)
+            book = Audiobook.objects.select_for_update().get(pk=audiobook_id, is_active=True, deleted_at__isnull=True)
         except Audiobook.DoesNotExist:
             raise PickupError("This audiobook is not available.")
         if book.author_id == listener.id:
@@ -81,3 +81,13 @@ def notify_proof_submitted(request, a):
 def notify_listener(request, a, subject, message):
     body = f"{message}\n\n{_absolute(request, 'listener_listen', a.pk)}"
     _send(a.listener.email, subject, body)
+
+
+def notify_author_stopped(request, a):
+    reason = f"\n\nTheir reason: {a.cancel_reason}" if a.cancel_reason else ""
+    _send(
+        a.audiobook.author.email,
+        f"A listener stopped listening to {a.audiobook}",
+        f"Listener {a.reference} decided not to finish “{a.audiobook}”.{reason}\n\n"
+        + _absolute(request, "author_listen", a.pk),
+    )
