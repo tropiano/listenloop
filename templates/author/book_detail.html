@@ -21,6 +21,8 @@
 <div class="stats card">
   <div class="stat"><b>{{ free_codes }}</b><span>codes free</span></div>
   <div class="stat"><b>{{ codes|length }}</b><span>codes total</span></div>
+  <div class="stat"><b>{{ listens_done }}</b><span>listen{{ listens_done|pluralize }} completed</span></div>
+  <div class="stat"><b>{{ listens_open }}</b><span>in progress</span></div>
   <div class="stat"><b>{{ month_pickups }}/{{ book.monthly_limit }}</b><span>picked up this month</span></div>
 </div>
 

@@ -146,6 +146,8 @@ def book_detail(request, pk):
             "codes": codes,
             "free_codes": book.free_code_count(),
             "month_pickups": book.pickups_this_month(),
+            "listens_done": book.assignments.filter(status__in=Assignment.SUCCESS_STATUSES).count(),
+            "listens_open": book.assignments.filter(status__in=Assignment.OPEN_STATUSES).count(),
         },
     )
 

@@ -56,6 +56,9 @@ class AudiobookQuerySet(models.QuerySet):
                 "assignments", filter=Q(assignments__status=Assignment.Status.SUBMITTED), distinct=True
             ),
             to_pay=Count("assignments", filter=Q(assignments__status=Assignment.Status.COMPLETED), distinct=True),
+            listens_done=Count(
+                "assignments", filter=Q(assignments__status__in=Assignment.SUCCESS_STATUSES), distinct=True
+            ),
         )
 
     def available(self):

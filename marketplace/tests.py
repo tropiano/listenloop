@@ -796,3 +796,20 @@ class ImportFromCommandLineTests(TestCase):
         with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
             ManagementUtility(["manage.py", "import_sheet", str(path), "--listener", "Mel", "--dry-run"]).execute()
         self.assertIn("DRY RUN", out.getvalue())
+
+
+class ListenCountTests(TestCase):
+    def test_completed_listens_per_book(self):
+        author = User.objects.create_user("ca@example.com", "pw-12345!x", role="author")
+        book = Audiobook.objects.create(author=author, title="Counted")
+        statuses = ["done", "confirmed", "paid", "completed", "assigned", "submitted", "cancelled"]
+        for i, status in enumerate(statuses):
+            listener = User.objects.create_user(f"cl{i}@example.com", "pw-12345!x", role="listener")
+            code = PromoCode.objects.create(audiobook=book, code=f"K{i}")
+            Assignment.objects.create(audiobook=book, promo_code=code, listener=listener, reward_amount=3, status=status)
+        self.client.force_login(author)
+        r = self.client.get(reverse("author_dashboard"))
+        self.assertEqual(r.context["books"][0].listens_done, 4)
+        self.assertContains(r, "listens completed")
+        r = self.client.get(reverse("author_book", args=[book.pk]))
+        self.assertEqual((r.context["listens_done"], r.context["listens_open"]), (4, 2))
