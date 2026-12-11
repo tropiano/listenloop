@@ -78,6 +78,10 @@ class Audiobook(models.Model):
     genre = models.CharField(max_length=80, blank=True)
     length = models.CharField(max_length=40, blank=True, help_text="e.g. 7h 32m")
     spotify_url = models.URLField("Spotify link", blank=True)
+    spotify_id = models.CharField(
+        "Spotify ID", max_length=22, unique=True, null=True, blank=True, editable=False,
+        help_text="From the Spotify link (open.spotify.com/show/<id>). One book per Spotify audiobook.",
+    )
     cover_url = models.URLField("cover image URL", blank=True)
     reward_amount = models.DecimalField(
         "reward (USD)",
@@ -104,6 +108,19 @@ class Audiobook(models.Model):
 
     def __str__(self):
         return self.title
+
+    def save(self, *args, **kwargs):
+        # Keep the Spotify ID and link in step: the link wins when it is a Spotify audiobook link.
+        from .spotify import audiobook_id, canonical_url
+
+        found = audiobook_id(self.spotify_url) if self.spotify_url else None
+        if found:
+            self.spotify_id = found
+        elif self.spotify_id and not self.spotify_url:
+            self.spotify_url = canonical_url(self.spotify_id)
+        if "update_fields" in kwargs and kwargs["update_fields"] is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {"spotify_id", "spotify_url"}
+        super().save(*args, **kwargs)
 
     @property
     def has_reward(self):

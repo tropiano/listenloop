@@ -60,6 +60,15 @@ class AudiobookForm(forms.ModelForm):
             self.order_fields(["owner"])
         self.fields["title"].help_text = "Short title only. Anything after a colon goes to the subtitle."
 
+    def clean_spotify_url(self):
+        from .spotify import audiobook_id
+
+        url = self.cleaned_data.get("spotify_url", "")
+        sid = audiobook_id(url) if url else None
+        if sid and Audiobook.objects.filter(spotify_id=sid).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("This Spotify audiobook is already on the site.")
+        return url
+
     def clean(self):
         data = super().clean()
         if data.get("title") and not data.get("subtitle"):

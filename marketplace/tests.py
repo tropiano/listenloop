@@ -688,3 +688,111 @@ class StaffSeesAllBooksTests(TestCase):
         self.assertNotContains(self.client.get(reverse("author_book_new")), 'name="owner"')
         self.assertEqual(self.client.get(reverse("author_book", args=[self.carl_book.pk])).status_code, 404)
         self.assertEqual(self.client.get(reverse("author_listen", args=[self.listen.pk])).status_code, 404)
+
+
+ID_A1, ID_A2, ID_R, ID_C1 = "A" * 21 + "1", "A" * 21 + "2", "R" * 22, "C" * 22
+
+
+def fake_lookup(url):
+    sid = spotify.audiobook_id(url)
+    if sid == ID_C1:
+        raise spotify.SpotifyLookupError("blocked")
+    return {"title": f"Book {sid[-1]}: The Story", "subtitle": "", "byline": "Someone", "description": "About it.",
+            "length": "5h 00m", "cover_url": "https://i.scdn.co/x", "genre": "", "spotify_url": spotify.canonical_url(sid)}
+
+
+class ImportWithBookIdTests(ImportWorkbookTests):
+    LINK = "https://authors-direct.com/spotify/?code="
+
+    def make_xlsx(self, tabs, with_book=True):
+        import openpyxl
+
+        wb = openpyxl.Workbook()
+        wb.remove(wb.active)
+        for name, rows in tabs.items():
+            ws = wb.create_sheet(name)
+            ws.append(["Promocode Link", "Owner", "Rating Date", "Comments"] + (["Book"] if with_book else []))
+            for row in rows:
+                ws.append(row if with_book else row[:4])
+        path = Path(tempfile.mkdtemp()) / "ratings.xlsx"
+        wb.save(path)
+        return path
+
+    def tabs(self):
+        from datetime import datetime
+
+        L = self.LINK
+        return {
+            "Rick": [[L + "a1", "Antonio", datetime(2026, 11, 23), None, ID_A1], [L + "a2", "Antonio", None, None, ID_A2]],
+            "Mel": [[L + "a3", "Antonio", None, None, ID_A1], [L + "r1", "Rick", None, None, ID_R],
+                    [L + "r2", "Rick", None, None, None]],  # no Book: Rick's only book
+        }
+
+    def test_books_per_spotify_id_with_details(self):
+        with mock.patch.object(spotify, "lookup", side_effect=fake_lookup):
+            self.run_import(self.make_xlsx(self.tabs()))
+        a1 = Audiobook.objects.get(spotify_id=ID_A1)
+        self.assertEqual((a1.title, a1.subtitle, a1.byline, a1.is_active), ("Book 1", "The Story", "Someone", True))
+        self.assertEqual(a1.spotify_url, spotify.canonical_url(ID_A1))
+        self.assertEqual(a1.promo_codes.count(), 2)
+        self.assertEqual(Audiobook.objects.get(spotify_id=ID_R).promo_codes.count(), 2)  # inferred row included
+        self.assertFalse(Audiobook.objects.filter(title__endswith="(add title)").exists())
+
+    def test_upgrade_from_placeholders_moves_codes_and_listens(self):
+        from datetime import datetime
+
+        self.run_import(self.make_xlsx(self.tabs(), with_book=False))  # old sheet, no Book column
+        self.assertEqual(Audiobook.objects.filter(title__endswith="(add title)").count(), 2)
+        rick_placeholder = Audiobook.objects.get(author__display_name="Rick")
+        rick_placeholder.reward_amount = Decimal("4.00")  # an edit made in the app
+        rick_placeholder.save()
+        with mock.patch.object(spotify, "lookup", side_effect=fake_lookup):
+            self.run_import(self.make_xlsx(self.tabs()))
+        # Rick had one book: his placeholder became it, keeping the edit
+        rick_book = Audiobook.objects.get(spotify_id=ID_R)
+        self.assertEqual((rick_book.pk, rick_book.reward_amount), (rick_placeholder.pk, Decimal("4.00")))
+        # Antonio had two: codes and their listens moved, empty placeholder removed
+        a1 = Audiobook.objects.get(spotify_id=ID_A1)
+        done = Assignment.objects.get(promo_code__code=self.LINK + "a1")
+        self.assertEqual((done.audiobook, done.status, done.completed_at.date()), (a1, "done", datetime(2026, 11, 23).date()))
+        self.assertFalse(Audiobook.objects.filter(title__endswith="(add title)").exists())
+        self.assertEqual(Audiobook.objects.count(), 3)
+
+    def test_fetch_failure_keeps_book_hidden(self):
+        from datetime import datetime
+
+        with mock.patch.object(spotify, "lookup", side_effect=fake_lookup):
+            self.run_import(self.make_xlsx({"Mel": [[self.LINK + "c1", "Carl", datetime(2026, 11, 1), None, ID_C1]]}))
+        book = Audiobook.objects.get(spotify_id=ID_C1)
+        self.assertEqual((book.title, book.is_active), (f"Spotify audiobook {ID_C1}", False))
+
+    def test_same_book_under_two_owners_is_refused(self):
+        from django.core.management.base import CommandError
+
+        with self.assertRaises(CommandError):
+            self.run_import(self.make_xlsx({"Mel": [[self.LINK + "x", "Rick", None, None, ID_R],
+                                                     [self.LINK + "y", "Carl", None, None, ID_R]]}))
+
+
+class SpotifyIdFieldTests(TestCase):
+    def test_saved_from_link_and_duplicates_refused(self):
+        author = User.objects.create_user("au@example.com", "pw-12345!x", role="author")
+        Audiobook.objects.create(author=author, title="X", spotify_url=f"https://open.spotify.com/show/{BOOK_ID}?si=1")
+        self.assertEqual(Audiobook.objects.get().spotify_id, BOOK_ID)
+        self.client.force_login(author)
+        r = self.client.post(reverse("author_book_new"), {
+            "title": "Y", "reward_amount": "3", "monthly_limit": "5", "spotify_url": f"https://open.spotify.com/show/{BOOK_ID}",
+        })
+        self.assertContains(r, "already on the site")
+
+
+class ImportFromCommandLineTests(TestCase):
+    def test_runs_like_manage_py(self):
+        # manage.py runs Django's system checks first (call_command skips them); this caught a name clash.
+        from django.core.management import ManagementUtility
+
+        path = Path(tempfile.mkdtemp()) / "s.csv"
+        path.write_text("Promocode Link,Owner,Rating Date,Comments\nhttps://x.test/?code=Q,Rick,,\n")
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            ManagementUtility(["manage.py", "import_sheet", str(path), "--listener", "Mel", "--dry-run"]).execute()
+        self.assertIn("DRY RUN", out.getvalue())
