@@ -312,7 +312,7 @@ class Assignment(models.Model):
 
     @property
     def has_feedback(self):
-        return bool(self.review.strip()) or self.rating is not None
+        return not self.imported and (bool(self.review.strip()) or self.rating is not None)
 
     def cancel(self, reason=""):
         """Listener stops listening. The code stays used: it was revealed and may already be redeemed."""
@@ -345,7 +345,8 @@ def _listen_counts(prefix=""):
     def q(**kw):
         return Q(**{prefix + k: v for k, v in kw.items()})
 
-    feedback = ~q(review="") | q(rating__isnull=False)
+    # Feedback is a review or rating given on the site; comments imported from the spreadsheet don't count.
+    feedback = (~q(review="") | q(rating__isnull=False)) & q(imported=False)
     rel = prefix.rstrip("_") or "id"
     return {
         "picked_up": Count(rel, distinct=True),

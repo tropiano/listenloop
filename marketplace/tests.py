@@ -920,3 +920,18 @@ class DeleteStopAndStatsTests(TestCase):
         self.assertEqual((rows["L3"].cancelled, rows["L3"].completion_rate), (1, 0))
         self.assertEqual(r.context["rows"][0].display_name, "L0")  # sorted by feedback
         self.assertContains(r, "Listener statistics")
+
+
+class ImportedCommentsNotFeedbackTests(TestCase):
+    def test_imported_comment_is_not_feedback(self):
+        author = User.objects.create_user("fa@example.com", "pw-12345!x", role="author")
+        book = Audiobook.objects.create(author=author, title="F")
+        for i, imported in enumerate([True, False]):
+            listener = User.objects.create_user(f"fl{i}@example.com", "pw-12345!x", role="listener")
+            code = PromoCode.objects.create(audiobook=book, code=f"F{i}")
+            Assignment.objects.create(audiobook=book, promo_code=code, listener=listener, reward_amount=0,
+                                      status="done", review="full listen", imported=imported)
+        self.client.force_login(author)
+        b = self.client.get(reverse("author_stats")).context["books"][0]
+        self.assertEqual((b.completed, b.with_feedback), (2, 1))
+        self.assertEqual([a.has_feedback for a in Assignment.objects.order_by("promo_code__code")], [False, True])
