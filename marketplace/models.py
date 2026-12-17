@@ -378,6 +378,14 @@ def book_stats(books):
     )
 
 
+def can_listen():
+    """Accounts shown in staff listener lists: listeners and authors (authors listen too),
+    plus anyone with a listen. Staff only when they have listened."""
+    return Q(role__in=["listener", "author"], is_staff=False) | models.Exists(
+        Assignment.objects.filter(listener=models.OuterRef("pk"))
+    )
+
+
 def listener_table(users):
     """Per-listener statistics for staff."""
     return users.annotate(last_activity=Max("assignments__assigned_at"), **_listen_counts("assignments__"))

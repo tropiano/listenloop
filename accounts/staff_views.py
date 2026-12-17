@@ -52,14 +52,10 @@ def invite_links(request):
 
 @staff_member_required
 def listener_stats(request):
-    from django.db.models import Exists, OuterRef, Q
-
     from accounts.models import User
-    from marketplace.models import Assignment, listener_table
+    from marketplace.models import can_listen, listener_table
 
-    people = User.objects.filter(
-        Q(role=User.Role.LISTENER) | Exists(Assignment.objects.filter(listener=OuterRef("pk")))
-    )
+    people = User.objects.filter(can_listen())
     sort = request.GET.get("sort", "-completed")
     allowed = {"name": "display_name", "completed": "completed", "picked_up": "picked_up", "cancelled": "cancelled",
                "with_feedback": "with_feedback", "last_activity": "last_activity"}

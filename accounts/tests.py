@@ -87,6 +87,16 @@ class StaffToolsTests(TestCase):
         r = self.client.get("/admin/tools/invites/")
         self.assertContains(r, "http://testserver/accounts/welcome/")
 
+    def test_listener_lists_include_authors_but_not_idle_staff(self):
+        User.objects.create_user("lis@example.com", "pw-12345!x", display_name="Lisa Listener")
+        User.objects.create_user("aut@example.com", "pw-12345!x", display_name="Arthur Author", role="author")
+        User.objects.create_user("ops@example.com", "pw-12345!x", display_name="Otto Staff", role="author", is_staff=True)
+        for url in ("/admin/tools/listeners/", "/admin/accounts/listener/"):
+            r = self.client.get(url)
+            self.assertContains(r, "lis@example.com" if "accounts" in url else "Lisa Listener")
+            self.assertContains(r, "aut@example.com" if "accounts" in url else "Arthur Author")
+            self.assertNotContains(r, "ops@example.com" if "accounts" in url else "Otto Staff")
+
     def test_non_staff_are_sent_to_login(self):
         self.client.force_login(User.objects.create_user("l@example.com", "pw-12345!x"))
         self.assertEqual(self.client.get("/admin/tools/invites/").status_code, 302)

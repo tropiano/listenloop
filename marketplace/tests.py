@@ -274,7 +274,7 @@ class FlowTests(TestCase):
         self.login(admin)
         r = self.client.get(reverse("admin:accounts_listener_changelist"))
         self.assertContains(r, "listener@example.com")
-        self.assertNotContains(r, "author@example.com")
+        self.assertContains(r, "author@example.com")  # authors can listen too
         self.assertEqual(r.context["cl"].result_list.get(pk=self.listener.pk).n_completed, 1)
 
 
@@ -494,12 +494,12 @@ class AuthorAsListenerTests(TestCase):
         self.assertContains(r, reverse("browse"))
         self.assertContains(r, reverse("my_listens"))
 
-    def test_admin_listeners_include_authors_who_listened(self):
+    def test_admin_listeners_include_all_authors(self):
         self.client.post(reverse("pickup", args=[self.bob_book.pk]))
         self.client.force_login(User.objects.create_superuser("root@example.com", "pw-12345!x"))
         r = self.client.get(reverse("admin:accounts_listener_changelist"))
         self.assertContains(r, "alice@example.com")
-        self.assertNotContains(r, "bob@example.com")
+        self.assertContains(r, "bob@example.com")  # listed even before any listen
         self.assertEqual(r.context["cl"].result_list.get(pk=self.alice.pk).n_open, 1)
 
 

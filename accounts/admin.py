@@ -1,8 +1,8 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Q
 
-from marketplace.models import Assignment
+from marketplace.models import Assignment, can_listen
 
 from .models import Author, Listener, User
 
@@ -52,7 +52,7 @@ class ListenerAdmin(admin.ModelAdmin):
         return (
             super()
             .get_queryset(request)
-            .filter(Q(role=User.Role.LISTENER) | Exists(Assignment.objects.filter(listener=OuterRef("pk"))))
+            .filter(can_listen())
             .annotate(
                 n_completed=Count("assignments", filter=SUCCESS),
                 n_open=Count("assignments", filter=Q(assignments__status__in=Assignment.OPEN_STATUSES)),
