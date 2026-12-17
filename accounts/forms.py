@@ -31,7 +31,8 @@ class ProfileForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        if not self.instance.is_listener:
+        # Authors keep the field while a listen they started as a listener still carries a reward.
+        if not self.instance.is_listener and not self.instance.assignments.filter(reward_amount__gt=0).exists():
             del self.fields["paypal_email"]
 
 

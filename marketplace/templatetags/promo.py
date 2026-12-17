@@ -1,4 +1,4 @@
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from django import template
 
@@ -9,10 +9,15 @@ def _is_link(value):
     return str(value).startswith(("https://", "http://"))
 
 
+REDEEM_URL = "https://authors-direct.com/spotify/?code="
+
+
 @register.filter
 def promo_link(value):
-    """The redeem URL if the promo code was stored as a link, else ''."""
-    return value if _is_link(value) else ""
+    """The redeem URL: the code itself if it was stored as a link, else the Authors Direct page for it."""
+    if not value:
+        return ""
+    return value if _is_link(value) else REDEEM_URL + quote(str(value).strip(), safe="")
 
 
 @register.filter

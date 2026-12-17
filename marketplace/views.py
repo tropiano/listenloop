@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from . import services, spotify
-from .forms import AddCodesForm, AudiobookForm, ProofForm, RejectForm
+from .forms import AddCodesForm, AudiobookForm, AuthorReviewForm, ProofForm, RejectForm
 from .models import Assignment, Audiobook, InvalidTransition, PromoCode, book_stats, month_start
 
 
@@ -341,20 +341,25 @@ def listener_listen(request, pk):
     a = get_object_or_404(
         Assignment.objects.select_related("audiobook", "promo_code"), pk=pk, listener=request.user
     )
-    form = ProofForm(request.POST or None, request.FILES or None)
+    by_author = request.user.is_author
+    if by_author:
+        form = AuthorReviewForm(request.POST or None)
+    else:
+        form = ProofForm(request.POST or None, request.FILES or None)
     if request.method == "POST" and form.is_valid():
         try:
-            a.submit_proof(
-                form.cleaned_data["screenshot"], form.cleaned_data["review"], form.cleaned_data["rating"]
-            )
+            if by_author:
+                a.submit_proof("", form.cleaned_data["review"], form.cleaned_data["rating"])
+            else:
+                a.submit_proof(form.cleaned_data["screenshot"])
         except InvalidTransition as e:
             messages.error(request, str(e))
         else:
             services.notify_proof_submitted(request, a)
-            messages.success(request, "Proof submitted. The author will check it soon.")
+            messages.success(request, "Review sent. Thank you!" if by_author else "Proof submitted. The author will check it soon.")
             return redirect("listener_listen", pk=a.pk)
     needs_paypal = a.has_reward and not request.user.paypal_email
-    return render(request, "listener/listen.html", {"a": a, "form": form, "needs_paypal": needs_paypal})
+    return render(request, "listener/listen.html", {"a": a, "form": form, "needs_paypal": needs_paypal, "by_author": by_author})
 
 
 @listener_required

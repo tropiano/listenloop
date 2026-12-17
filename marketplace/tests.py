@@ -144,7 +144,7 @@ class FlowTests(TestCase):
         a = self.pickup().context["a"]
         # listener submits proof
         r = self.client.post(
-            reverse("listener_listen", args=[a.pk]), {"screenshot": png(), "rating": "5", "review": "Loved it"}, follow=True
+            reverse("listener_listen", args=[a.pk]), {"screenshot": png()}, follow=True
         )
         self.assertContains(r, "Proof submitted")
         a.refresh_from_db()
@@ -164,7 +164,6 @@ class FlowTests(TestCase):
             self.assertNotIn("Secret Name", page)
         page = self.client.get(reverse("author_listen", args=[a.pk]))
         self.assertContains(page, "pay-me@example.com")
-        self.assertContains(page, "Loved it")
         self.assertContains(page, a.reference)
         self.assertEqual(self.client.get(reverse("proof_image", args=[a.pk])).status_code, 200)
 
@@ -472,15 +471,24 @@ class AuthorAsListenerTests(TestCase):
         a = self.client.post(reverse("pickup", args=[self.bob_book.pk]), follow=True).context["a"]
         self.assertEqual(a.reward_amount, 0)
         self.assertEqual(self.alice.paypal_email, "")
-        self.client.post(reverse("listener_listen", args=[a.pk]), {"screenshot": png(), "review": "Great"})
+        page = self.client.get(reverse("listener_listen", args=[a.pk]))
+        self.assertNotContains(page, 'name="screenshot"')
+        self.assertContains(page, 'name="review"')
+        # a review is required, a screenshot is not
+        self.client.post(reverse("listener_listen", args=[a.pk]), {"rating": "4"})
         a.refresh_from_db()
-        self.assertEqual((a.status, a.paypal_email), (Assignment.Status.SUBMITTED, ""))
+        self.assertEqual(a.status, Assignment.Status.ASSIGNED)
+        self.client.post(reverse("listener_listen", args=[a.pk]), {"rating": "4", "review": "Gripping to the end"})
+        a.refresh_from_db()
+        self.assertEqual((a.status, a.paypal_email, a.rating, a.screenshot.name), (Assignment.Status.SUBMITTED, "", 4, ""))
         # Bob sees an anonymous listen with no reward and no payment step
         self.client.force_login(self.bob)
         page = self.client.get(reverse("author_listen", args=[a.pk]))
         self.assertNotContains(page, "alice@example.com")
         self.assertNotContains(page, "Alice A")
         self.assertNotContains(page, "complete_paid")
+        self.assertContains(page, "Gripping to the end")
+        self.assertContains(page, "authors leave a review instead")
         self.client.post(reverse("author_listen", args=[a.pk]), {"action": "complete"})
         a.refresh_from_db()
         self.assertEqual(a.status, Assignment.Status.DONE)
@@ -935,3 +943,33 @@ class ImportedCommentsNotFeedbackTests(TestCase):
         b = self.client.get(reverse("author_stats")).context["books"][0]
         self.assertEqual((b.completed, b.with_feedback), (2, 1))
         self.assertEqual([a.has_feedback for a in Assignment.objects.order_by("promo_code__code")], [False, True])
+
+
+class RedeemPageTests(TestCase):
+    def test_plain_code_gets_authors_direct_link_and_no_review_fields(self):
+        author = User.objects.create_user("a@example.com", "pw-12345!x", role="author")
+        book = Audiobook.objects.create(author=author, title="Plain Code Book", is_active=True)
+        PromoCode.objects.create(audiobook=book, code="ABC 123")
+        listener = User.objects.create_user("l@example.com", "pw-12345!x", role="listener")
+        self.client.force_login(listener)
+        r = self.client.post(reverse("pickup", args=[book.pk]), follow=True)
+        self.assertContains(r, 'href="https://authors-direct.com/spotify/?code=ABC%20123"')
+        self.assertContains(r, "Listen to 100% of the book")
+        self.assertNotContains(r, 'name="review"')
+        self.assertNotContains(r, 'name="rating"')
+
+
+class SwitchedAuthorPaypalTests(TestCase):
+    def test_author_with_a_reward_listen_keeps_the_paypal_field(self):
+        owner = User.objects.create_user("o@example.com", "pw-12345!x", role="author")
+        book = Audiobook.objects.create(author=owner, title="Paid Book", is_active=True, reward_amount=Decimal("5"))
+        PromoCode.objects.create(audiobook=book, code="PAID-1")
+        mel = User.objects.create_user("mel@example.com", "pw-12345!x", role="listener")
+        self.client.force_login(mel)
+        self.client.post(reverse("pickup", args=[book.pk]))
+        mel.role = "author"
+        mel.save()
+        self.assertIn("paypal_email", self.client.get(reverse("profile")).context["form"].fields)
+        plain = User.objects.create_user("p@example.com", "pw-12345!x", role="author")
+        self.client.force_login(plain)
+        self.assertNotIn("paypal_email", self.client.get(reverse("profile")).context["form"].fields)

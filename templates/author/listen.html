@@ -64,7 +64,7 @@
     {% if a.screenshot %}
       <a href="{% url 'proof_image' a.pk %}" target="_blank"><img class="proof" src="{% url 'proof_image' a.pk %}" alt="Listen proof"></a>
     {% else %}
-      <p class="muted">{% if a.imported %}Imported from an earlier spreadsheet: no screenshot.{% else %}No screenshot yet.{% endif %}</p>
+      <p class="muted">{% if a.imported %}Imported from an earlier spreadsheet: no screenshot.{% elif a.listener.is_author %}No screenshot: authors leave a review instead.{% else %}No screenshot yet.{% endif %}</p>
     {% endif %}
   </div>
 </div>

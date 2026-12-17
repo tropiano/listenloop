@@ -90,18 +90,9 @@ class RejectForm(forms.Form):
 
 
 class ProofForm(forms.Form):
-    screenshot = forms.ImageField(help_text="Screenshot from the Spotify app showing the book 100% listened.")
-    rating = forms.TypedChoiceField(
-        choices=[("", "No rating")] + [(i, "★" * i) for i in range(5, 0, -1)],
-        coerce=int,
-        empty_value=None,
-        required=False,
-    )
-    review = forms.CharField(
-        widget=forms.Textarea(attrs={"rows": 5}),
-        required=False,
-        max_length=5000,
-        help_text="Optional. Your honest opinion, for the author.",
+    screenshot = forms.ImageField(
+        label="Screenshot of the finished book",
+        help_text="From the Spotify app, showing the book at 100%. Anything less is sent back.",
     )
 
     def clean_screenshot(self):
@@ -109,3 +100,20 @@ class ProofForm(forms.Form):
         if f.size > settings.MAX_SCREENSHOT_MB * 1024 * 1024:
             raise forms.ValidationError(f"The image is larger than {settings.MAX_SCREENSHOT_MB} MB.")
         return f
+
+
+
+class AuthorReviewForm(forms.Form):
+    """Authors listening to another author's book: no screenshot, we trust them to listen to 100%."""
+
+    rating = forms.TypedChoiceField(
+        choices=[("", "No rating")] + [(i, "★" * i) for i in range(5, 0, -1)],
+        coerce=int,
+        empty_value=None,
+        required=False,
+    )
+    review = forms.CharField(
+        widget=forms.Textarea(attrs={"rows": 6}),
+        max_length=5000,
+        help_text="Your honest opinion of the book, for the author.",
+    )
