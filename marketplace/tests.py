@@ -973,14 +973,18 @@ class SwitchedAuthorPaypalTests(TestCase):
 
 
 class AuthorFinishWithoutReviewTests(TestCase):
-    def test_author_can_mark_finished_with_nothing_filled_in(self):
+    def test_author_must_rate_but_review_is_optional(self):
         owner = User.objects.create_user("o@example.com", "pw-12345!x", role="author")
         book = Audiobook.objects.create(author=owner, title="Quiet Book", is_active=True)
         PromoCode.objects.create(audiobook=book, code="Q-1")
         reader = User.objects.create_user("r@example.com", "pw-12345!x", role="author")
         self.client.force_login(reader)
         a = self.client.post(reverse("pickup", args=[book.pk]), follow=True).context["a"]
-        r = self.client.post(reverse("listener_listen", args=[a.pk]), {}, follow=True)
+        r = self.client.post(reverse("listener_listen", args=[a.pk]), {})
+        self.assertContains(r, "Please give the book a star rating.")
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.ASSIGNED)
+        r = self.client.post(reverse("listener_listen", args=[a.pk]), {"rating": "3"}, follow=True)
         self.assertContains(r, "Marked as finished")
         a.refresh_from_db()
-        self.assertEqual((a.status, a.review, a.rating), (Assignment.Status.SUBMITTED, "", None))
+        self.assertEqual((a.status, a.review, a.rating), (Assignment.Status.SUBMITTED, "", 3))

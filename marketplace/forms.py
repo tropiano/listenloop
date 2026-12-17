@@ -105,13 +105,14 @@ class ProofForm(forms.Form):
 
 class AuthorReviewForm(forms.Form):
     """Authors listening to another author's book: no screenshot, we trust them to listen to 100%.
-    The review and rating are optional."""
+    A star rating is required; the written review is optional."""
 
     rating = forms.TypedChoiceField(
-        choices=[("", "No rating")] + [(i, "★" * i) for i in range(5, 0, -1)],
+        choices=[("", "Choose a rating")] + [(i, "★" * i) for i in range(5, 0, -1)],
         coerce=int,
         empty_value=None,
-        required=False,
+        label="Star rating",
+        error_messages={"required": "Please give the book a star rating."},
     )
     review = forms.CharField(
         widget=forms.Textarea(attrs={"rows": 6}),
