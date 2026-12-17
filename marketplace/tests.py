@@ -474,10 +474,7 @@ class AuthorAsListenerTests(TestCase):
         page = self.client.get(reverse("listener_listen", args=[a.pk]))
         self.assertNotContains(page, 'name="screenshot"')
         self.assertContains(page, 'name="review"')
-        # a review is required, a screenshot is not
-        self.client.post(reverse("listener_listen", args=[a.pk]), {"rating": "4"})
-        a.refresh_from_db()
-        self.assertEqual(a.status, Assignment.Status.ASSIGNED)
+        # no screenshot, and the review is optional
         self.client.post(reverse("listener_listen", args=[a.pk]), {"rating": "4", "review": "Gripping to the end"})
         a.refresh_from_db()
         self.assertEqual((a.status, a.paypal_email, a.rating, a.screenshot.name), (Assignment.Status.SUBMITTED, "", 4, ""))
@@ -488,7 +485,7 @@ class AuthorAsListenerTests(TestCase):
         self.assertNotContains(page, "Alice A")
         self.assertNotContains(page, "complete_paid")
         self.assertContains(page, "Gripping to the end")
-        self.assertContains(page, "authors leave a review instead")
+        self.assertContains(page, "we trust them to listen to 100%")
         self.client.post(reverse("author_listen", args=[a.pk]), {"action": "complete"})
         a.refresh_from_db()
         self.assertEqual(a.status, Assignment.Status.DONE)
@@ -973,3 +970,17 @@ class SwitchedAuthorPaypalTests(TestCase):
         plain = User.objects.create_user("p@example.com", "pw-12345!x", role="author")
         self.client.force_login(plain)
         self.assertNotIn("paypal_email", self.client.get(reverse("profile")).context["form"].fields)
+
+
+class AuthorFinishWithoutReviewTests(TestCase):
+    def test_author_can_mark_finished_with_nothing_filled_in(self):
+        owner = User.objects.create_user("o@example.com", "pw-12345!x", role="author")
+        book = Audiobook.objects.create(author=owner, title="Quiet Book", is_active=True)
+        PromoCode.objects.create(audiobook=book, code="Q-1")
+        reader = User.objects.create_user("r@example.com", "pw-12345!x", role="author")
+        self.client.force_login(reader)
+        a = self.client.post(reverse("pickup", args=[book.pk]), follow=True).context["a"]
+        r = self.client.post(reverse("listener_listen", args=[a.pk]), {}, follow=True)
+        self.assertContains(r, "Marked as finished")
+        a.refresh_from_db()
+        self.assertEqual((a.status, a.review, a.rating), (Assignment.Status.SUBMITTED, "", None))

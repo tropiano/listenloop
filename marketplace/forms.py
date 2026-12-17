@@ -104,7 +104,8 @@ class ProofForm(forms.Form):
 
 
 class AuthorReviewForm(forms.Form):
-    """Authors listening to another author's book: no screenshot, we trust them to listen to 100%."""
+    """Authors listening to another author's book: no screenshot, we trust them to listen to 100%.
+    The review and rating are optional."""
 
     rating = forms.TypedChoiceField(
         choices=[("", "No rating")] + [(i, "★" * i) for i in range(5, 0, -1)],
@@ -114,6 +115,8 @@ class AuthorReviewForm(forms.Form):
     )
     review = forms.CharField(
         widget=forms.Textarea(attrs={"rows": 6}),
+        required=False,
         max_length=5000,
+        label="Review (optional)",
         help_text="Your honest opinion of the book, for the author.",
     )

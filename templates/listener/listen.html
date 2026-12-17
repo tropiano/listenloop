@@ -21,7 +21,7 @@
     <p class="promo"><code>{{ a.promo_code.code|promo_label }}</code></p>
     <p><a class="btn" href="{{ a.promo_code.code|promo_link }}" target="_blank" rel="noopener">Redeem on Spotify ↗</a></p>
     {% if by_author %}
-    <div class="msg msg-warning"><b>Listen to 100% of the book.</b> As an author you don't upload a screenshot: we trust you to finish the book before you write your review.</div>
+    <div class="msg msg-warning"><b>Listen to 100% of the book.</b> As an author you don't upload a screenshot: we trust you to finish the book before you mark it as finished.</div>
     {% else %}
     <div class="msg msg-warning"><b>Listen to 100% of the book.</b> Only a finished book counts: your screenshot must show the book at 100% in Spotify. A proof showing less is sent back.</div>
     {% endif %}
@@ -29,7 +29,7 @@
       <li>Redeem the code with the button above to unlock the audiobook.{% if a.audiobook.spotify_url %} <a href="{{ a.audiobook.spotify_url }}" target="_blank" rel="noopener">Open the book on Spotify ↗</a>{% endif %}</li>
       <li>Listen to the whole book, to the very end: <b>100%</b>.</li>
       {% if by_author %}
-      <li>Write your review here for the author.</li>
+      <li>Mark it as finished here. You can leave a review for the author if you like.</li>
       {% else %}
       <li>Take a screenshot in Spotify showing the book at 100% and upload it here.</li>
       {% endif %}
@@ -53,18 +53,18 @@
       {% if a.rejection_note %}
         <div class="msg msg-error"><b>The author sent your proof back:</b> {{ a.rejection_note }}</div>
       {% endif %}
-      <h2>{% if by_author %}Write your review{% else %}Submit your proof{% endif %}</h2>
+      <h2>{% if by_author %}Finished the book?{% else %}Submit your proof{% endif %}</h2>
       <p class="muted small">Only once you've listened to 100% of the book.</p>
       {% if needs_paypal %}
         <div class="msg msg-warning">This book has a reward. <a href="{% url 'profile' %}">Add your PayPal email</a> before you submit, so the author can pay you.</div>
       {% endif %}
       <form method="post" enctype="multipart/form-data">{% csrf_token %}
         {% include "_form.html" %}
-        <button class="btn" {% if needs_paypal %}disabled{% endif %}>I listened to 100%: {% if by_author %}send review{% else %}submit proof{% endif %}</button>
+        <button class="btn" {% if needs_paypal %}disabled{% endif %}>I listened to 100%: {% if by_author %}mark as finished{% else %}submit proof{% endif %}</button>
       </form>
     {% else %}
       {% if a.status == "submitted" %}
-        <p>Thanks! The author will check your {% if a.screenshot %}proof{% else %}review{% endif %} soon.{% if a.has_reward %} Your reward goes to <b>{{ a.paypal_email }}</b>.{% endif %}</p>
+        <p>Thanks! The author will check {% if a.screenshot %}your proof{% else %}it{% endif %} soon.{% if a.has_reward %} Your reward goes to <b>{{ a.paypal_email }}</b>.{% endif %}</p>
       {% elif a.status == "completed" %}
         <p>The author approved your listen and will send ${{ a.reward_amount }} to <b>{{ a.paypal_email }}</b>.</p>
       {% elif a.status == "paid" %}

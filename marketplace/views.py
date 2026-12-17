@@ -343,7 +343,7 @@ def listener_listen(request, pk):
     )
     by_author = request.user.is_author
     if by_author:
-        form = AuthorReviewForm(request.POST or None)
+        form = AuthorReviewForm(request.POST if request.method == "POST" else None)
     else:
         form = ProofForm(request.POST or None, request.FILES or None)
     if request.method == "POST" and form.is_valid():
@@ -356,7 +356,7 @@ def listener_listen(request, pk):
             messages.error(request, str(e))
         else:
             services.notify_proof_submitted(request, a)
-            messages.success(request, "Review sent. Thank you!" if by_author else "Proof submitted. The author will check it soon.")
+            messages.success(request, "Marked as finished. Thank you!" if by_author else "Proof submitted. The author will check it soon.")
             return redirect("listener_listen", pk=a.pk)
     needs_paypal = a.has_reward and not request.user.paypal_email
     return render(request, "listener/listen.html", {"a": a, "form": form, "needs_paypal": needs_paypal, "by_author": by_author})
