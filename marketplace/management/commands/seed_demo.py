@@ -33,11 +33,15 @@ class Command(BaseCommand):
         for i, (title, byline, genre, length, reward, limit) in enumerate(BOOKS):
             book, created = Audiobook.objects.get_or_create(
                 author=author, title=title,
-                defaults=dict(byline=byline, genre=genre, length=length, reward_amount=Decimal(reward), monthly_limit=limit,
+                defaults=dict(byline=byline, genre=genre, length=length, monthly_limit=limit,
                               description="A demo audiobook for trying out the marketplace."),
             )
             if created:
-                PromoCode.objects.bulk_create(PromoCode(audiobook=book, code=f"DEMO{i}-{n:03d}") for n in range(1, 6))
+                # The first three codes carry the reward, the last two are free.
+                PromoCode.objects.bulk_create(
+                    PromoCode(audiobook=book, code=f"DEMO{i}-{n:03d}", reward_amount=Decimal(reward) if n <= 3 else 0)
+                    for n in range(1, 6)
+                )
         # A second author, so author@demo.test can try listening to another author's book.
         author2, _ = User.objects.get_or_create(email="author2@demo.test", defaults={"role": "author", "display_name": "Second Author"})
         author2.set_password(PASSWORD)

@@ -56,7 +56,7 @@
       <h2>{% if by_author %}Finished the book?{% else %}Submit your proof{% endif %}</h2>
       <p class="muted small">Only once you've listened to 100% of the book.</p>
       {% if needs_paypal %}
-        <div class="msg msg-warning">This book has a reward. <a href="{% url 'profile' %}">Add your PayPal email</a> before you submit, so the author can pay you.</div>
+        <div class="msg msg-warning">Your code has a reward. <a href="{% url 'profile' %}">Add your PayPal email</a> before you submit, so the author can pay you.</div>
       {% endif %}
       <form method="post" enctype="multipart/form-data">{% csrf_token %}
         {% include "_form.html" %}

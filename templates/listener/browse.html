@@ -31,7 +31,7 @@
     </div>
     <div class="book-foot">
       {% if user.is_author %}<span class="muted small" title="Authors listen to each other's books without a reward">Author listen · no reward</span>
-      {% elif b.has_reward %}<span class="reward">${{ b.reward_amount }} reward</span>{% else %}<span class="muted">No reward</span>{% endif %}
+      {% elif b.best_reward %}<span class="reward">${{ b.best_reward|floatformat:2 }} reward</span>{% else %}<span class="muted">No reward</span>{% endif %}
       <span class="muted small">{{ b.free_codes }} code{{ b.free_codes|pluralize }} left</span>
       <form method="post" action="{% url 'pickup' b.pk %}">{% csrf_token %}
         <button class="btn btn-sm" {% if open_count >= max_open %}disabled title="Finish a listen first"{% endif %}>Pick up</button>

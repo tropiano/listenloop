@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django import forms
 from django.conf import settings
 
@@ -26,16 +28,31 @@ class CodesField(forms.CharField):
         return codes
 
 
+def reward_field(**kwargs):
+    return forms.DecimalField(
+        label="Reward for each of these codes (USD)",
+        initial=Decimal("0"),
+        min_value=Decimal("0"),
+        max_value=Decimal("500"),
+        max_digits=6,
+        decimal_places=2,
+        help_text="0 for free codes. Otherwise the thank-you you pay via PayPal after a completed listen ($3 suggested). "
+        "To mix free and rewarded codes, add them in separate batches.",
+        **kwargs,
+    )
+
+
 class AudiobookForm(forms.ModelForm):
     codes = CodesField(
         label="Promo codes", required=False, help_text="One per line. You can add more later."
     )
+    codes_reward = reward_field(required=False)
 
     class Meta:
         model = Audiobook
         fields = (
             "spotify_url", "title", "subtitle", "byline", "description", "genre", "length", "cover_url",
-            "reward_amount", "monthly_limit", "is_active",
+            "monthly_limit", "is_active",
         )
         widgets = {
             "description": forms.Textarea(attrs={"rows": 4}),
@@ -46,7 +63,7 @@ class AudiobookForm(forms.ModelForm):
     def __init__(self, *args, staff_user=None, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance.pk:
-            del self.fields["codes"]
+            del self.fields["codes"], self.fields["codes_reward"]
         elif staff_user is not None:
             # Staff add books on behalf of any author.
             from accounts.models import User
@@ -78,6 +95,7 @@ class AudiobookForm(forms.ModelForm):
 
 class AddCodesForm(forms.Form):
     codes = CodesField(label="Add promo codes", help_text="One per line. Codes already on this book are skipped.")
+    reward = reward_field(required=False)
 
 
 class RejectForm(forms.Form):

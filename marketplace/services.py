@@ -35,7 +35,10 @@ def pick_up(listener, audiobook_id):
             )
         if book.pickups_this_month() >= book.monthly_limit:
             raise PickupError("This audiobook has reached its listen limit for this month.")
-        code = book.promo_codes.filter(assignment__isnull=True, is_void=False).order_by("id").first()
+        # Listeners get the best-paying code first. Authors never earn a reward, so they get
+        # free codes first and leave the rewarded ones for listeners.
+        order = ("reward_amount", "id") if listener.is_author else ("-reward_amount", "id")
+        code = book.promo_codes.filter(assignment__isnull=True, is_void=False).order_by(*order).first()
         if code is None:
             raise PickupError("No promo codes are left for this audiobook.")
         return Assignment.objects.create(
@@ -43,7 +46,7 @@ def pick_up(listener, audiobook_id):
             promo_code=code,
             listener=listener,
             # Authors listening to each other's books do it without a reward.
-            reward_amount=0 if listener.is_author else book.reward_amount,
+            reward_amount=0 if listener.is_author else code.reward_amount,
         )
 
 

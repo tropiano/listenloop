@@ -11,7 +11,7 @@
       {% if user.is_staff and book.author != user %}<p class="small">Owned by <b>{{ book.author }}</b> ({{ book.author.email }})</p>{% endif %}
       <p>
         {% if book.is_active %}<span class="badge badge-done">listed</span>{% else %}<span class="badge badge-muted">hidden</span>{% endif %}
-        {% if book.has_reward %}${{ book.reward_amount }} reward{% else %}No reward{% endif %} · max {{ book.monthly_limit }} listens/month
+        max {{ book.monthly_limit }} listens/month
       </p>
     </div>
   </div>
@@ -25,7 +25,7 @@
 </div>
 
 <div class="stats card">
-  <div class="stat"><b>{{ free_codes }}</b><span>codes free</span></div>
+  <div class="stat"><b>{{ free_codes }}</b><span>codes free{% if free_reward_codes %} ({{ free_reward_codes }} with reward){% endif %}</span></div>
   <div class="stat"><b>{{ codes|length }}</b><span>codes total</span></div>
   <div class="stat"><b>{{ listens_done }}</b><span>listen{{ listens_done|pluralize }} completed</span></div>
   <div class="stat"><b>{{ listens_open }}</b><span>in progress</span></div>
@@ -37,11 +37,12 @@
     <h2>Promo codes</h2>
     {% if codes %}
     <table class="table">
-      <thead><tr><th>Code</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Code</th><th>Reward</th><th>Status</th><th></th></tr></thead>
       <tbody>
       {% for c in codes %}
         <tr>
           <td><code>{{ c.code|promo_label }}</code></td>
+          <td>{% if c.has_reward %}<span class="reward">${{ c.reward_amount }}</span>{% else %}<span class="muted">free</span>{% endif %}</td>
           {% if c.is_taken %}
             <td>
               <span class="badge badge-{{ c.assignment.status }}">{{ c.assignment.get_status_display }}</span>
@@ -67,8 +68,9 @@
     <form method="post">{% csrf_token %}
       {% include "_form.html" %}
       <button class="btn">Add codes</button>
+      <p class="muted small">Listeners get codes with the highest reward first. Authors listening to your book get free codes first and never earn a reward.</p>
     </form>
-    <p class="muted small">Listeners stay anonymous: you see a reference like <b>L-00012</b>, plus their PayPal email once they submit proof for a book with a reward.</p>
+    <p class="muted small">Listeners stay anonymous: you see a reference like <b>L-00012</b>, plus their PayPal email once they submit proof for a code with a reward.</p>
   </div>
 </div>
 {% endblock %}

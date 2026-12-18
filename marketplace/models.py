@@ -47,6 +47,15 @@ class AudiobookQuerySet(models.QuerySet):
                 distinct=True,
             ),
             total_codes=Count("promo_codes", distinct=True),
+            free_reward_codes=Count(
+                "promo_codes",
+                filter=Q(promo_codes__assignment__isnull=True, promo_codes__is_void=False, promo_codes__reward_amount__gt=0),
+                distinct=True,
+            ),
+            best_reward=Max(
+                "promo_codes__reward_amount",
+                filter=Q(promo_codes__assignment__isnull=True, promo_codes__is_void=False),
+            ),
             month_pickups=Count(
                 "assignments",
                 filter=Q(assignments__assigned_at__gte=start, assignments__imported=False),
@@ -91,14 +100,6 @@ class Audiobook(models.Model):
         help_text="From the Spotify link (open.spotify.com/show/<id>). One book per Spotify audiobook.",
     )
     cover_url = models.URLField("cover image URL", blank=True)
-    reward_amount = models.DecimalField(
-        "reward (USD)",
-        max_digits=6,
-        decimal_places=2,
-        default=Decimal("3.00"),
-        validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("500"))],
-        help_text="Thank-you paid by you via PayPal after a completed listen. $3 suggested; 0 for no reward.",
-    )
     monthly_limit = models.PositiveIntegerField(
         "max listens per month",
         default=10,
@@ -133,10 +134,6 @@ class Audiobook(models.Model):
             kwargs["update_fields"] = set(kwargs["update_fields"]) | {"spotify_id", "spotify_url"}
         super().save(*args, **kwargs)
 
-    @property
-    def has_reward(self):
-        return self.reward_amount > 0
-
     def pickups_this_month(self):
         return self.assignments.filter(assigned_at__gte=month_start(), imported=False).count()
 
@@ -170,6 +167,14 @@ class Audiobook(models.Model):
 class PromoCode(models.Model):
     audiobook = models.ForeignKey(Audiobook, on_delete=models.CASCADE, related_name="promo_codes")
     code = models.CharField(max_length=300, help_text="The code, or a redeem link that contains it.")
+    reward_amount = models.DecimalField(
+        "reward (USD)",
+        max_digits=6,
+        decimal_places=2,
+        default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("500"))],
+        help_text="Thank-you the author pays via PayPal after a completed listen with this code. 0 = free code.",
+    )
     is_void = models.BooleanField(default=False, help_text="Withdrawn by the author; never handed out.")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -183,6 +188,10 @@ class PromoCode(models.Model):
     @property
     def is_taken(self):
         return hasattr(self, "assignment")
+
+    @property
+    def has_reward(self):
+        return self.reward_amount > 0
 
 
 class Assignment(models.Model):

@@ -47,7 +47,7 @@
     {% if b.cover_url %}<img class="cover sm" src="{{ b.cover_url }}" alt="">{% else %}<div class="cover sm placeholder">♪</div>{% endif %}
     <div class="grow">
       <h3>{{ b.title }} {% if not b.is_active %}<span class="badge badge-muted">hidden</span>{% endif %}</h3>
-      <p class="muted">{% if user.is_staff %}<b>{{ b.author }}</b> · {% endif %}{% if b.has_reward %}${{ b.reward_amount }} reward{% else %}No reward{% endif %} · max {{ b.monthly_limit }}/month</p>
+      <p class="muted">{% if user.is_staff %}<b>{{ b.author }}</b> · {% endif %}{{ b.free_codes }} code{{ b.free_codes|pluralize }} free{% if b.free_reward_codes %} ({{ b.free_reward_codes }} with reward){% endif %} · max {{ b.monthly_limit }}/month</p>
     </div>
     <div class="stats compact">
       <div class="stat"><b>{{ b.free_codes }}</b><span>of {{ b.total_codes }} codes free</span></div>

@@ -47,7 +47,7 @@ class FlowTests(TestCase):
         self.listener2 = User.objects.create_user("l2@example.com", "pw-12345!x", role="listener")
         self.book = Audiobook.objects.create(author=self.author, title="The Long Listen", monthly_limit=2)
         for c in ["AAA-1", "BBB-2", "CCC-3"]:
-            PromoCode.objects.create(audiobook=self.book, code=c)
+            PromoCode.objects.create(audiobook=self.book, code=c, reward_amount=Decimal("3.00"))
 
     def login(self, user):
         self.client.force_login(user)
@@ -62,7 +62,7 @@ class FlowTests(TestCase):
         self.login(self.author)
         r = self.client.post(
             reverse("author_book_new"),
-            {"title": "New", "reward_amount": "3.00", "monthly_limit": "5", "is_active": "on",
+            {"title": "New", "codes_reward": "3.00", "monthly_limit": "5", "is_active": "on",
              "codes": "X1\nX2, X3\nX1"},
         )
         book = Audiobook.objects.get(title="New")
@@ -74,8 +74,12 @@ class FlowTests(TestCase):
         self.client.post(reverse("author_book", args=[self.book.pk]), {"codes": "AAA-1\nDDD-4"})
         self.assertEqual(self.book.promo_codes.count(), 4)
 
-    def test_reward_defaults_to_three_dollars(self):
-        self.assertEqual(self.book.reward_amount, Decimal("3.00"))
+    def test_new_codes_are_free_unless_a_reward_is_given(self):
+        self.login(self.author)
+        self.client.post(reverse("author_book", args=[self.book.pk]), {"codes": "F1\nF2", "reward": "0"})
+        self.client.post(reverse("author_book", args=[self.book.pk]), {"codes": "R1", "reward": "4.50"})
+        rewards = dict(self.book.promo_codes.values_list("code", "reward_amount"))
+        self.assertEqual((rewards["F1"], rewards["F2"], rewards["R1"]), (0, 0, Decimal("4.50")))
 
     def test_other_author_cannot_see_book_or_listen(self):
         a = self.pickup().context["a"]
@@ -190,9 +194,8 @@ class FlowTests(TestCase):
         a.refresh_from_db()
         self.assertEqual(a.status, Assignment.Status.PAID)
 
-    def test_no_reward_book_ends_at_done_and_needs_no_paypal(self):
-        self.book.reward_amount = Decimal("0")
-        self.book.save()
+    def test_no_reward_code_ends_at_done_and_needs_no_paypal(self):
+        self.book.promo_codes.update(reward_amount=0)
         self.listener2.paypal_email = ""
         self.listener2.save()
         a = self.pickup(self.listener2).context["a"]
@@ -416,7 +419,7 @@ class SubtitleTests(TestCase):
 
     def test_typed_title_is_split_and_dashboard_shows_title_only(self):
         self.client.post(reverse("author_book_new"), {
-            "title": "Open: An Autobiography", "reward_amount": "3", "monthly_limit": "5", "is_active": "on", "codes": "C1",
+            "title": "Open: An Autobiography", "codes_reward": "3", "monthly_limit": "5", "is_active": "on", "codes": "C1",
         })
         book = Audiobook.objects.get()
         self.assertEqual((book.title, book.subtitle), ("Open", "An Autobiography"))
@@ -427,7 +430,7 @@ class SubtitleTests(TestCase):
 
     def test_explicit_subtitle_keeps_colon_in_title(self):
         self.client.post(reverse("author_book_new"), {
-            "title": "Star Wars: Andor", "subtitle": "The Novel", "reward_amount": "3", "monthly_limit": "5",
+            "title": "Star Wars: Andor", "subtitle": "The Novel", "codes_reward": "3", "monthly_limit": "5",
         })
         self.assertEqual(Audiobook.objects.get().title, "Star Wars: Andor")
 
@@ -449,10 +452,10 @@ class AuthorAsListenerTests(TestCase):
     def setUp(self):
         self.alice = User.objects.create_user("alice@example.com", "pw-12345!x", role="author", display_name="Alice A")
         self.bob = User.objects.create_user("bob@example.com", "pw-12345!x", role="author")
-        self.alice_book = Audiobook.objects.create(author=self.alice, title="Alice Book", reward_amount=Decimal("5"))
-        self.bob_book = Audiobook.objects.create(author=self.bob, title="Bob Book", reward_amount=Decimal("5"))
+        self.alice_book = Audiobook.objects.create(author=self.alice, title="Alice Book")
+        self.bob_book = Audiobook.objects.create(author=self.bob, title="Bob Book")
         for b in (self.alice_book, self.bob_book):
-            PromoCode.objects.create(audiobook=b, code=f"{b.pk}-1")
+            PromoCode.objects.create(audiobook=b, code=f"{b.pk}-1", reward_amount=Decimal("5"))
         self.client.force_login(self.alice)
 
     def test_browse_shows_only_other_authors_books_without_reward(self):
@@ -681,7 +684,7 @@ class StaffSeesAllBooksTests(TestCase):
         r = self.client.get(reverse("author_book_new"))
         self.assertContains(r, 'name="owner"')
         self.client.post(reverse("author_book_new"), {
-            "owner": self.rick.pk, "title": "New For Rick", "reward_amount": "3", "monthly_limit": "5",
+            "owner": self.rick.pk, "title": "New For Rick", "codes_reward": "3", "monthly_limit": "5",
         })
         self.assertEqual(Audiobook.objects.get(title="New For Rick").author, self.rick)
 
@@ -749,13 +752,13 @@ class ImportWithBookIdTests(ImportWorkbookTests):
         self.run_import(self.make_xlsx(self.tabs(), with_book=False))  # old sheet, no Book column
         self.assertEqual(Audiobook.objects.filter(title__endswith="(add title)").count(), 2)
         rick_placeholder = Audiobook.objects.get(author__display_name="Rick")
-        rick_placeholder.reward_amount = Decimal("4.00")  # an edit made in the app
+        rick_placeholder.monthly_limit = 7  # an edit made in the app
         rick_placeholder.save()
         with mock.patch.object(spotify, "lookup", side_effect=fake_lookup):
             self.run_import(self.make_xlsx(self.tabs()))
         # Rick had one book: his placeholder became it, keeping the edit
         rick_book = Audiobook.objects.get(spotify_id=ID_R)
-        self.assertEqual((rick_book.pk, rick_book.reward_amount), (rick_placeholder.pk, Decimal("4.00")))
+        self.assertEqual((rick_book.pk, rick_book.monthly_limit), (rick_placeholder.pk, 7))
         # Antonio had two: codes and their listens moved, empty placeholder removed
         a1 = Audiobook.objects.get(spotify_id=ID_A1)
         done = Assignment.objects.get(promo_code__code=self.LINK + "a1")
@@ -786,7 +789,7 @@ class SpotifyIdFieldTests(TestCase):
         self.assertEqual(Audiobook.objects.get().spotify_id, BOOK_ID)
         self.client.force_login(author)
         r = self.client.post(reverse("author_book_new"), {
-            "title": "Y", "reward_amount": "3", "monthly_limit": "5", "spotify_url": f"https://open.spotify.com/show/{BOOK_ID}",
+            "title": "Y", "codes_reward": "3", "monthly_limit": "5", "spotify_url": f"https://open.spotify.com/show/{BOOK_ID}",
         })
         self.assertContains(r, "already on the site")
 
@@ -871,7 +874,7 @@ class DeleteStopAndStatsTests(TestCase):
         # the Spotify link can be added again
         self.client.force_login(self.author)
         self.client.post(reverse("author_book_new"), {
-            "title": "Busy Again", "reward_amount": "3", "monthly_limit": "5",
+            "title": "Busy Again", "codes_reward": "3", "monthly_limit": "5",
             "spotify_url": f"https://open.spotify.com/show/{BOOK_ID}",
         })
         self.assertEqual(Audiobook.objects.get(title="Busy Again").spotify_id, BOOK_ID)
@@ -959,8 +962,8 @@ class RedeemPageTests(TestCase):
 class SwitchedAuthorPaypalTests(TestCase):
     def test_author_with_a_reward_listen_keeps_the_paypal_field(self):
         owner = User.objects.create_user("o@example.com", "pw-12345!x", role="author")
-        book = Audiobook.objects.create(author=owner, title="Paid Book", is_active=True, reward_amount=Decimal("5"))
-        PromoCode.objects.create(audiobook=book, code="PAID-1")
+        book = Audiobook.objects.create(author=owner, title="Paid Book", is_active=True)
+        PromoCode.objects.create(audiobook=book, code="PAID-1", reward_amount=Decimal("5"))
         mel = User.objects.create_user("mel@example.com", "pw-12345!x", role="listener")
         self.client.force_login(mel)
         self.client.post(reverse("pickup", args=[book.pk]))
@@ -988,3 +991,42 @@ class AuthorFinishWithoutReviewTests(TestCase):
         self.assertContains(r, "Marked as finished")
         a.refresh_from_db()
         self.assertEqual((a.status, a.review, a.rating), (Assignment.Status.SUBMITTED, "", 3))
+
+
+class RewardPerCodeTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user("o@example.com", "pw-12345!x", role="author")
+        self.book = Audiobook.objects.create(author=self.owner, title="Mixed Book", is_active=True, monthly_limit=50)
+        self.client.force_login(self.owner)
+        self.client.post(reverse("author_book", args=[self.book.pk]), {"codes": "F1 F2 F3 F4 F5", "reward": "0"})
+        self.client.post(reverse("author_book", args=[self.book.pk]), {"codes": "R1 R2 R3 R4 R5", "reward": "3"})
+
+    def pick(self, role):
+        u = User.objects.create_user(f"{role}{User.objects.count()}@example.com", "pw-12345!x", role=role,
+                                     paypal_email="p@example.com")
+        self.client.force_login(u)
+        return self.client.post(reverse("pickup", args=[self.book.pk]), follow=True).context["a"]
+
+    def test_five_free_and_five_rewarded(self):
+        self.assertEqual(self.book.promo_codes.filter(reward_amount=0).count(), 5)
+        self.assertEqual(self.book.promo_codes.filter(reward_amount=3).count(), 5)
+        page = self.client.get(reverse("author_book", args=[self.book.pk]))
+        self.assertContains(page, "10</b><span>codes free (5 with reward)")
+
+    def test_listeners_get_rewarded_codes_first_then_free(self):
+        got = [(a.promo_code.code, a.reward_amount) for a in (self.pick("listener") for _ in range(6))]
+        self.assertEqual([c for c, _ in got[:5]], ["R1", "R2", "R3", "R4", "R5"])
+        self.assertEqual(got[5], ("F1", 0))
+        self.assertTrue(all(r == 3 for _, r in got[:5]))
+
+    def test_authors_get_free_codes_first_and_no_reward(self):
+        a = self.pick("author")
+        self.assertEqual((a.promo_code.code, a.reward_amount), ("F1", 0))
+
+    def test_browse_shows_best_reward_left(self):
+        self.pick("listener")
+        listener = User.objects.create_user("look@example.com", "pw-12345!x", role="listener")
+        self.client.force_login(listener)
+        self.assertContains(self.client.get(reverse("browse")), "$3.00 reward")
+        self.book.promo_codes.filter(reward_amount__gt=0, assignment__isnull=True).delete()
+        self.assertContains(self.client.get(reverse("browse")), "No reward")

@@ -8,13 +8,13 @@ from .models import Assignment, Audiobook, PromoCode
 class PromoCodeInline(admin.TabularInline):
     model = PromoCode
     extra = 0
-    fields = ("code", "is_void", "created_at")
+    fields = ("code", "reward_amount", "is_void", "created_at")
     readonly_fields = ("created_at",)
 
 
 @admin.register(Audiobook)
 class AudiobookAdmin(admin.ModelAdmin):
-    list_display = ("title", "author", "reward_amount", "monthly_limit", "is_active", "free_codes", "month_pickups")
+    list_display = ("title", "author", "monthly_limit", "is_active", "free_codes", "month_pickups")
     list_filter = ("is_active", ("deleted_at", admin.EmptyFieldListFilter))
     search_fields = ("title", "byline", "author__email")
     inlines = [PromoCodeInline]

@@ -94,9 +94,9 @@ def author_dashboard(request):
     )
 
 
-def _add_codes(book, codes):
+def _add_codes(book, codes, reward=0):
     existing = set(book.promo_codes.values_list("code", flat=True))
-    new = [PromoCode(audiobook=book, code=c) for c in codes if c not in existing]
+    new = [PromoCode(audiobook=book, code=c, reward_amount=reward or 0) for c in codes if c not in existing]
     PromoCode.objects.bulk_create(new)
     return len(new), len(codes) - len(new)
 
@@ -108,7 +108,7 @@ def book_create(request):
         book = form.save(commit=False)
         book.author = form.cleaned_data.get("owner") or request.user
         book.save()
-        added, _ = _add_codes(book, form.cleaned_data.get("codes") or [])
+        added, _ = _add_codes(book, form.cleaned_data.get("codes") or [], form.cleaned_data.get("codes_reward"))
         messages.success(request, f"“{book}” added with {added} promo code{'s' if added != 1 else ''}.")
         return redirect("author_book", pk=book.pk)
     return render(request, "author/book_form.html", {"form": form})
@@ -120,7 +120,7 @@ def book_edit(request, pk):
     form = AudiobookForm(request.POST or None, instance=book)
     if request.method == "POST" and form.is_valid():
         form.save()
-        messages.success(request, "Saved. A new reward applies to future pick-ups only.")
+        messages.success(request, "Saved.")
         return redirect("author_book", pk=book.pk)
     return render(request, "author/book_form.html", {"form": form, "book": book})
 
@@ -130,8 +130,10 @@ def book_detail(request, pk):
     book = get_object_or_404(mine(Audiobook.objects.live(), request.user), pk=pk)
     form = AddCodesForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        added, skipped = _add_codes(book, form.cleaned_data["codes"])
-        msg = f"Added {added} code{'s' if added != 1 else ''}."
+        reward = form.cleaned_data["reward"] or 0
+        added, skipped = _add_codes(book, form.cleaned_data["codes"], reward)
+        msg = f"Added {added} {'free ' if not reward else ''}code{'s' if added != 1 else ''}"
+        msg += f" with a ${reward} reward." if reward else "."
         if skipped:
             msg += f" Skipped {skipped} already on this book."
         messages.success(request, msg)
@@ -145,6 +147,9 @@ def book_detail(request, pk):
             "form": form,
             "codes": codes,
             "free_codes": book.free_code_count(),
+            "free_reward_codes": book.promo_codes.filter(
+                assignment__isnull=True, is_void=False, reward_amount__gt=0
+            ).count(),
             "month_pickups": book.pickups_this_month(),
             "listens_done": book.assignments.filter(status__in=Assignment.SUCCESS_STATUSES).count(),
             "listens_open": book.assignments.filter(status__in=Assignment.OPEN_STATUSES).count(),
@@ -300,7 +305,7 @@ def browse(request):
     if q:
         books = books.filter(Q(title__icontains=q) | Q(byline__icontains=q) | Q(genre__icontains=q))
     sort = request.GET.get("sort")
-    books = books.order_by("-reward_amount", "-created_at") if sort == "reward" else books.order_by("-created_at")
+    books = books.order_by("-best_reward", "-created_at") if sort == "reward" else books.order_by("-created_at")
     open_count = request.user.assignments.filter(status__in=Assignment.OPEN_STATUSES).count()
     return render(
         request,
