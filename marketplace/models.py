@@ -226,6 +226,10 @@ class Assignment(models.Model):
     review = models.TextField(blank=True)
     paypal_email = models.EmailField(blank=True, help_text="Copied from the listener's profile at submission.")
     rejection_note = models.TextField(blank=True)
+    rejection_image = models.ImageField(
+        upload_to=proof_upload_to, storage=proofs_storage, blank=True,
+        help_text="Optional screenshot the author attaches when sending the proof back.",
+    )
     cancel_reason = models.CharField(max_length=500, blank=True)
     imported = models.BooleanField(default=False, help_text="Recorded from an earlier spreadsheet, not done on the site.")
 
@@ -287,14 +291,20 @@ class Assignment(models.Model):
         self.rating = rating
         self.paypal_email = self.listener.paypal_email if self.has_reward else ""
         self.rejection_note = ""
+        if self.rejection_image:
+            self.rejection_image.delete(save=False)
+        self.rejection_image = ""
         self.status = self.Status.SUBMITTED
         self.submitted_at = timezone.now()
         self.save()
 
-    def reject(self, note):
+    def reject(self, note, image=None):
         self._require(self.Status.SUBMITTED)
         self.status = self.Status.ASSIGNED
         self.rejection_note = note
+        if self.rejection_image:
+            self.rejection_image.delete(save=False)
+        self.rejection_image = image or ""
         self.submitted_at = None
         self.save()
 

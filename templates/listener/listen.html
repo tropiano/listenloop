@@ -51,7 +51,8 @@
   <div class="card">
     {% if a.status == "assigned" %}
       {% if a.rejection_note %}
-        <div class="msg msg-error"><b>The author sent your proof back:</b> {{ a.rejection_note }}</div>
+        <div class="msg msg-error"><b>The author sent your proof back:</b> {{ a.rejection_note }}
+          {% if a.rejection_image %}<a href="{% url 'reply_image' a.pk %}" target="_blank"><img class="proof" src="{% url 'reply_image' a.pk %}" alt="Screenshot from the author"></a>{% endif %}</div>
       {% endif %}
       <h2>{% if by_author %}Finished the book?{% else %}Submit your proof{% endif %}</h2>
       <p class="muted small">Only once you've listened to 100% of the book.</p>

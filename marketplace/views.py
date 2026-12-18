@@ -59,7 +59,7 @@ def proof_image(request, pk, kind="listen"):
     allowed = request.user.is_staff or a.listener_id == request.user.id or a.audiobook.author_id == request.user.id
     if not allowed:
         raise Http404
-    image = a.payment_proof if kind == "payment" else a.screenshot
+    image = {"payment": a.payment_proof, "reply": a.rejection_image}.get(kind, a.screenshot)
     if not image:
         raise Http404
     try:
@@ -261,7 +261,8 @@ def author_listen(request, pk):
         mine(Assignment.objects.select_related("audiobook", "promo_code", "listener"), request.user, "audiobook__author"),
         pk=pk,
     )
-    reject_form = RejectForm(request.POST if request.POST.get("action") == "reject" else None)
+    rejecting = request.POST.get("action") == "reject"
+    reject_form = RejectForm(request.POST if rejecting else None, request.FILES if rejecting else None)
     if request.method == "POST":
         action = request.POST.get("action")
         try:
@@ -291,13 +292,17 @@ def author_listen(request, pk):
                 )
             elif action == "reject":
                 if not reject_form.is_valid():
+                    if "image" in reject_form.errors:
+                        raise InvalidTransition(" ".join(reject_form.errors["image"]))
                     raise InvalidTransition("Please say what's wrong with the proof.")
-                a.reject(reject_form.cleaned_data["note"])
+                a.reject(reject_form.cleaned_data["note"], reject_form.cleaned_data.get("image"))
                 messages.success(request, "Sent back to the listener.")
                 services.notify_listener(
                     request, a, "Your proof needs another look",
                     f"The author couldn't accept your proof for “{a.audiobook}”:\n\n"
-                    f"{a.rejection_note}\n\nYou can submit a new screenshot.",
+                    f"{a.rejection_note}\n\n"
+                    + ("They attached a screenshot: see it on the site.\n\n" if a.rejection_image else "")
+                    + "You can submit a new screenshot.",
                 )
             else:
                 raise InvalidTransition("Unknown action.")

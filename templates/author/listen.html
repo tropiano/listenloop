@@ -43,7 +43,7 @@
       </form>
       <details class="reject">
         <summary>Proof not OK?</summary>
-        <form method="post">{% csrf_token %}
+        <form method="post" enctype="multipart/form-data">{% csrf_token %}
           {% include "_form.html" with form=reject_form %}
           <button class="btn btn-danger" name="action" value="reject">Send back to listener</button>
         </form>
@@ -59,6 +59,7 @@
       </form>
     {% elif a.status == "assigned" %}
       <p class="muted">The listener is still listening.{% if a.rejection_note %} You sent their proof back: “{{ a.rejection_note }}”{% endif %}</p>
+      {% if a.rejection_image %}<a href="{% url 'reply_image' a.pk %}" target="_blank"><img class="proof" src="{% url 'reply_image' a.pk %}" alt="Your screenshot"></a>{% endif %}
     {% elif a.status == "paid" %}
       <p class="muted">Waiting for the listener to mark the reward as received.</p>
     {% elif a.status == "cancelled" %}

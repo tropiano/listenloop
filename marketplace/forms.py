@@ -122,6 +122,17 @@ class RejectForm(forms.Form):
         max_length=1000,
         help_text="The listener sees this and can submit a new screenshot.",
     )
+    image = forms.ImageField(
+        label="Screenshot (optional)",
+        required=False,
+        help_text="Attach an image to show the listener what's wrong.",
+    )
+
+    def clean_image(self):
+        f = self.cleaned_data.get("image")
+        if f and f.size > settings.MAX_SCREENSHOT_MB * 1024 * 1024:
+            raise forms.ValidationError(f"The image is larger than {settings.MAX_SCREENSHOT_MB} MB.")
+        return f
 
 
 class ProofForm(forms.Form):

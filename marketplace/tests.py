@@ -282,6 +282,30 @@ class FlowTests(TestCase):
         a.refresh_from_db()
         self.assertEqual(a.status, Assignment.Status.SUBMITTED)
 
+    def test_reject_with_screenshot_reply(self):
+        a = self.pickup().context["a"]
+        self.client.post(reverse("listener_listen", args=[a.pk]), {"screenshot": png()})
+        self.login(self.author)
+        self.client.post(
+            reverse("author_listen", args=[a.pk]),
+            {"action": "reject", "note": "See where it stops", "image": png("where.png")},
+        )
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.ASSIGNED)
+        self.assertTrue(a.rejection_image)
+        self.assertIn("attached a screenshot", mail.outbox[-1].body)
+        url = reverse("reply_image", args=[a.pk])
+        self.assertEqual(self.client.get(url).status_code, 200)  # author
+        self.login(self.listener2)
+        self.assertEqual(self.client.get(url).status_code, 404)  # stranger
+        self.login(self.listener)
+        self.assertContains(self.client.get(reverse("listener_listen", args=[a.pk])), url)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        # a new proof clears the reply
+        self.client.post(reverse("listener_listen", args=[a.pk]), {"screenshot": png("again.png")})
+        a.refresh_from_db()
+        self.assertEqual((a.status, a.rejection_note, bool(a.rejection_image)), (Assignment.Status.SUBMITTED, "", False))
+
     def test_proof_image_access(self):
         a = self.pickup().context["a"]
         self.client.post(reverse("listener_listen", args=[a.pk]), {"screenshot": png()})
