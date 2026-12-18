@@ -1028,6 +1028,8 @@ class RedeemPageTests(TestCase):
         r = self.client.post(reverse("pickup", args=[book.pk]), follow=True)
         self.assertContains(r, 'href="https://authors-direct.com/spotify/?code=ABC%20123"')
         self.assertContains(r, "Listen to 100% of the book")
+        self.assertContains(r, "finished tick")
+        self.assertContains(r, "star rating")
         self.assertNotContains(r, 'name="review"')
         self.assertNotContains(r, 'name="rating"')
 

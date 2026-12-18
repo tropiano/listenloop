@@ -138,7 +138,7 @@ class RejectForm(forms.Form):
 class ProofForm(forms.Form):
     screenshot = forms.ImageField(
         label="Screenshot of the finished book",
-        help_text="From the Spotify app, showing the book at 100%. Anything less is sent back.",
+        help_text="From the Spotify app. The finished tick and your star rating must both be visible.",
     )
 
     def clean_screenshot(self):

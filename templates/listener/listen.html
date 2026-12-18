@@ -23,7 +23,7 @@
     {% if by_author %}
     <div class="msg msg-warning"><b>Listen to 100% of the book.</b> As an author you don't upload a screenshot: we trust you to finish the book before you mark it as finished.</div>
     {% else %}
-    <div class="msg msg-warning"><b>Listen to 100% of the book.</b> Only a finished book counts: your screenshot must show the book at 100% in Spotify. A proof showing less is sent back.</div>
+    <div class="msg msg-warning"><b>Listen to 100% of the book.</b> Only a finished book counts. A proof that doesn't show the checklist below is sent back.</div>
     {% endif %}
     <ol class="steps">
       <li>Redeem the code with the button above to unlock the audiobook.{% if a.audiobook.spotify_url %} <a href="{{ a.audiobook.spotify_url }}" target="_blank" rel="noopener">Open the book on Spotify ↗</a>{% endif %}</li>
@@ -31,7 +31,8 @@
       {% if by_author %}
       <li>Give the book a star rating and mark it as finished. A written review is optional.</li>
       {% else %}
-      <li>Take a screenshot in Spotify showing the book at 100% and upload it here.</li>
+      <li>Rate the book with stars in Spotify.</li>
+      <li>Take a screenshot of the book's page in Spotify and upload it here.</li>
       {% endif %}
       {% if a.has_reward %}<li>The author checks it and sends ${{ a.reward_amount }} to your PayPal.</li>{% endif %}
     </ol>
@@ -56,6 +57,15 @@
       {% endif %}
       <h2>{% if by_author %}Finished the book?{% else %}Submit your proof{% endif %}</h2>
       <p class="muted small">Only once you've listened to 100% of the book.</p>
+      {% if not by_author %}
+      <div class="msg">
+        <b>Before you upload, check that your screenshot shows:</b>
+        <ul class="checklist">
+          <li>✓ the <b>finished tick</b> on the book (it's marked as finished in Spotify)</li>
+          <li>✓ your <b>star rating</b> for the book</li>
+        </ul>
+      </div>
+      {% endif %}
       {% if needs_paypal %}
         <div class="msg msg-warning">Your code has a reward. <a href="{% url 'profile' %}">Add your PayPal email</a> before you submit, so the author can pay you.</div>
       {% endif %}
