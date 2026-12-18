@@ -12,8 +12,9 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from . import services, spotify
-from .forms import AddCodesForm, AudiobookForm, AuthorReviewForm, ProofForm, RejectForm
+from .forms import AddCodesForm, AudiobookForm, AuthorReviewForm, CodeRewardForm, PaymentProofForm, ProofForm, RejectForm
 from .models import Assignment, Audiobook, InvalidTransition, PromoCode, book_stats, month_start
+from .templatetags.promo import promo_label
 
 
 def role_required(*roles, allow_staff=False):
@@ -51,16 +52,18 @@ def home(request):
 
 
 @login_required
-def proof_image(request, pk):
-    """Serve a proof screenshot only to its listener, the book's author, or staff."""
+def proof_image(request, pk, kind="listen"):
+    """Serve a proof screenshot (the listen, or the author's payment) only to its listener,
+    the book's author, or staff."""
     a = get_object_or_404(Assignment.objects.select_related("audiobook"), pk=pk)
     allowed = request.user.is_staff or a.listener_id == request.user.id or a.audiobook.author_id == request.user.id
     if not allowed:
         raise Http404
-    if not a.screenshot:
+    image = a.payment_proof if kind == "payment" else a.screenshot
+    if not image:
         raise Http404
     try:
-        f = a.screenshot.open("rb")
+        f = image.open("rb")
     except FileNotFoundError:
         raise Http404
     response = FileResponse(f)
@@ -212,6 +215,25 @@ def author_stats(request):
 
 @author_required
 @require_POST
+def code_reward(request, pk):
+    code = get_object_or_404(
+        mine(PromoCode.objects.filter(audiobook__deleted_at__isnull=True), request.user, "audiobook__author"), pk=pk
+    )
+    form = CodeRewardForm(request.POST)
+    if code.is_taken:
+        messages.error(request, "This code has been picked up: its reward can't change.")
+    elif not form.is_valid():
+        messages.error(request, "Enter a reward between 0 and 500.")
+    else:
+        code.reward_amount = form.cleaned_data["reward"]
+        code.save(update_fields=["reward_amount"])
+        label = f"${code.reward_amount} reward" if code.has_reward else "free"
+        messages.success(request, f"Code {promo_label(code.code)} is now {label}.")
+    return redirect("author_book", pk=code.audiobook_id)
+
+
+@author_required
+@require_POST
 def code_delete(request, pk):
     code = get_object_or_404(
         mine(PromoCode.objects.filter(audiobook__deleted_at__isnull=True), request.user, "audiobook__author"), pk=pk
@@ -222,6 +244,15 @@ def code_delete(request, pk):
         code.delete()
         messages.success(request, f"Code {code.code} removed.")
     return redirect("author_book", pk=code.audiobook_id)
+
+
+def _payment_proof(request):
+    form = PaymentProofForm(request.POST, request.FILES)
+    if not form.is_valid():
+        raise InvalidTransition(
+            "Upload a screenshot of the PayPal payment as proof. " + " ".join(form.errors.get("payment_proof", []))
+        )
+    return form.cleaned_data["payment_proof"]
 
 
 @author_required
@@ -243,7 +274,7 @@ def author_listen(request, pk):
                     + (" They will send your reward to your PayPal soon." if a.has_reward else ""),
                 )
             elif action == "complete_paid":
-                a.mark_complete(paid=True)
+                a.mark_complete(paid=True, payment_proof=_payment_proof(request))
                 messages.success(request, "Marked as complete and paid.")
                 services.notify_listener(
                     request, a, "You've been paid",
@@ -251,7 +282,7 @@ def author_listen(request, pk):
                     f"to {a.paypal_email}. Please confirm once you receive it.",
                 )
             elif action == "paid":
-                a.mark_paid()
+                a.mark_paid(payment_proof=_payment_proof(request))
                 messages.success(request, "Marked as paid.")
                 services.notify_listener(
                     request, a, "You've been paid",
@@ -373,7 +404,7 @@ def confirm_payment(request, pk):
     a = get_object_or_404(Assignment, pk=pk, listener=request.user)
     try:
         a.confirm_payment()
-        messages.success(request, "Thanks for confirming!")
+        messages.success(request, "Marked as paid. Thanks for confirming!")
     except InvalidTransition as e:
         messages.error(request, str(e))
     return redirect("listener_listen", pk=a.pk)

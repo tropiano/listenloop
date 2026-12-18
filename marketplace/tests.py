@@ -175,11 +175,24 @@ class FlowTests(TestCase):
         self.client.post(reverse("author_listen", args=[a.pk]), {"action": "complete"})
         a.refresh_from_db()
         self.assertEqual(a.status, Assignment.Status.COMPLETED)
-        self.client.post(reverse("author_listen", args=[a.pk]), {"action": "paid"})
+        # marking paid needs a proof of payment
+        r = self.client.post(reverse("author_listen", args=[a.pk]), {"action": "paid"}, follow=True)
+        self.assertContains(r, "Upload a screenshot of the PayPal payment")
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.COMPLETED)
+        self.client.post(reverse("author_listen", args=[a.pk]), {"action": "paid", "payment_proof": png("paid.png")})
         a.refresh_from_db()
         self.assertEqual(a.status, Assignment.Status.PAID)
+        self.assertTrue(a.payment_proof)
+        self.assertEqual(self.client.get(reverse("payment_proof_image", args=[a.pk])).status_code, 200)
 
-        # listener confirms payment
+        # listener sees the proof of payment and marks it as paid
+        self.login(self.listener)
+        page = self.client.get(reverse("listener_listen", args=[a.pk]))
+        self.assertContains(page, reverse("payment_proof_image", args=[a.pk]))
+        self.assertEqual(self.client.get(reverse("payment_proof_image", args=[a.pk])).status_code, 200)
+        self.login(self.listener2)
+        self.assertEqual(self.client.get(reverse("payment_proof_image", args=[a.pk])).status_code, 404)
         self.login(self.listener)
         self.client.post(reverse("confirm_payment", args=[a.pk]))
         a.refresh_from_db()
@@ -192,7 +205,43 @@ class FlowTests(TestCase):
         self.login(self.author)
         self.client.post(reverse("author_listen", args=[a.pk]), {"action": "complete_paid"})
         a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.SUBMITTED)  # no proof of payment yet
+        self.client.post(reverse("author_listen", args=[a.pk]), {"action": "complete_paid", "payment_proof": png()})
+        a.refresh_from_db()
         self.assertEqual(a.status, Assignment.Status.PAID)
+
+    def test_listener_can_mark_paid_before_the_author(self):
+        a = self.pickup().context["a"]
+        self.client.post(reverse("listener_listen", args=[a.pk]), {"screenshot": png()})
+        self.login(self.author)
+        self.client.post(reverse("author_listen", args=[a.pk]), {"action": "complete"})
+        self.login(self.listener)
+        page = self.client.get(reverse("listener_listen", args=[a.pk]))
+        self.assertContains(page, "Mark as paid: I received $3.00")
+        self.client.post(reverse("confirm_payment", args=[a.pk]))
+        a.refresh_from_db()
+        self.assertEqual(a.status, Assignment.Status.CONFIRMED)
+        self.assertIsNotNone(a.paid_at)
+        self.assertFalse(a.payment_proof)
+
+    def test_author_edits_reward_of_unused_codes_only(self):
+        a = self.pickup().context["a"]
+        self.login(self.author)
+        free = self.book.promo_codes.get(code="BBB-2")
+        self.client.post(reverse("author_code_reward", args=[free.pk]), {"reward": "7.5"})
+        free.refresh_from_db()
+        self.assertEqual(free.reward_amount, Decimal("7.50"))
+        self.client.post(reverse("author_code_reward", args=[free.pk]), {"reward": "0"})
+        free.refresh_from_db()
+        self.assertEqual(free.reward_amount, 0)
+        self.client.post(reverse("author_code_reward", args=[a.promo_code.pk]), {"reward": "9"})
+        a.promo_code.refresh_from_db()
+        self.assertEqual(a.promo_code.reward_amount, Decimal("3.00"))  # taken: unchanged
+        self.client.post(reverse("author_code_reward", args=[free.pk]), {"reward": "-1"})
+        free.refresh_from_db()
+        self.assertEqual(free.reward_amount, 0)
+        self.login(self.other_author)
+        self.assertEqual(self.client.post(reverse("author_code_reward", args=[free.pk]), {"reward": "5"}).status_code, 404)
 
     def test_no_reward_code_ends_at_done_and_needs_no_paypal(self):
         self.book.promo_codes.update(reward_amount=0)

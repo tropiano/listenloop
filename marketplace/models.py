@@ -216,6 +216,10 @@ class Assignment(models.Model):
     reward_amount = models.DecimalField(max_digits=6, decimal_places=2, help_text="Reward when picked up.")
 
     screenshot = models.ImageField(upload_to=proof_upload_to, storage=proofs_storage, blank=True)
+    payment_proof = models.ImageField(
+        upload_to=proof_upload_to, storage=proofs_storage, blank=True,
+        help_text="Screenshot of the PayPal payment, uploaded by the author when marking the reward as paid.",
+    )
     rating = models.PositiveSmallIntegerField(
         null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(5)]
     )
@@ -294,29 +298,43 @@ class Assignment(models.Model):
         self.submitted_at = None
         self.save()
 
-    def mark_complete(self, paid=False):
+    def _set_payment_proof(self, payment_proof):
+        if not payment_proof:
+            raise InvalidTransition("Upload a screenshot of the PayPal payment as proof.")
+        if self.payment_proof:
+            self.payment_proof.delete(save=False)
+        self.payment_proof = payment_proof
+
+    def mark_complete(self, paid=False, payment_proof=None):
         self._require(self.Status.SUBMITTED)
         now = timezone.now()
-        self.completed_at = now
         if not self.has_reward:
             self.status = self.Status.DONE
         elif paid:
+            self._set_payment_proof(payment_proof)
             self.status = self.Status.PAID
             self.paid_at = now
         else:
             self.status = self.Status.COMPLETED
+        self.completed_at = now
         self.save()
 
-    def mark_paid(self):
+    def mark_paid(self, payment_proof=None):
+        """The author says they paid, with a screenshot of the PayPal payment."""
         self._require(self.Status.COMPLETED)
+        self._set_payment_proof(payment_proof)
         self.status = self.Status.PAID
         self.paid_at = timezone.now()
         self.save()
 
     def confirm_payment(self):
-        self._require(self.Status.PAID)
+        """The listener says they received the reward: after the author marked it paid,
+        or straight away if the author hasn't marked it yet."""
+        self._require(self.Status.COMPLETED, self.Status.PAID)
+        now = timezone.now()
+        self.paid_at = self.paid_at or now
         self.status = self.Status.CONFIRMED
-        self.confirmed_at = timezone.now()
+        self.confirmed_at = now
         self.save()
 
     @property

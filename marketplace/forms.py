@@ -98,6 +98,23 @@ class AddCodesForm(forms.Form):
     reward = reward_field(required=False)
 
 
+class PaymentProofForm(forms.Form):
+    payment_proof = forms.ImageField(
+        label="Proof of payment",
+        help_text="Screenshot of the PayPal payment. The listener sees it.",
+    )
+
+    def clean_payment_proof(self):
+        f = self.cleaned_data["payment_proof"]
+        if f.size > settings.MAX_SCREENSHOT_MB * 1024 * 1024:
+            raise forms.ValidationError(f"The image is larger than {settings.MAX_SCREENSHOT_MB} MB.")
+        return f
+
+
+class CodeRewardForm(forms.Form):
+    reward = forms.DecimalField(min_value=Decimal("0"), max_value=Decimal("500"), max_digits=6, decimal_places=2)
+
+
 class RejectForm(forms.Form):
     note = forms.CharField(
         label="What's wrong with the proof?",

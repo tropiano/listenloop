@@ -203,3 +203,5 @@ input.copy { width: 100%; font: .82rem ui-monospace, Menlo, monospace; padding: 
 .stats-table th.num, .stats-table td.num { text-align: right; white-space: nowrap; }
 .stats-table th a { color: inherit; }
 details.stop summary { color: var(--ink-2); font-size: .92rem; }
+.code-reward { white-space: nowrap; }
+.code-reward input { width: 5.5em; padding: 2px 6px; font: inherit; border: 1px solid var(--line, #ddd); border-radius: 6px; }

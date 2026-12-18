@@ -29,9 +29,12 @@
 
     {% if a.status == "submitted" %}
       <h2>Your decision</h2>
-      <form method="post" class="actions">{% csrf_token %}
+      <form method="post" enctype="multipart/form-data" class="actions">{% csrf_token %}
         {% if a.has_reward %}
           <p class="muted small">Send <b>${{ a.reward_amount }}</b> to <b>{{ a.paypal_email }}</b> on PayPal, then:</p>
+          <div class="field"><label for="payment_proof">Proof of payment (needed for “complete &amp; paid”)</label>
+          <input type="file" name="payment_proof" id="payment_proof" accept="image/*">
+          <small class="help">Screenshot of the PayPal payment. The listener sees it.</small></div>
           <button class="btn" name="action" value="complete_paid">Mark complete &amp; paid</button>
           <button class="btn btn-outline" name="action" value="complete">Mark complete (pay later)</button>
         {% else %}
@@ -46,14 +49,18 @@
         </form>
       </details>
     {% elif a.status == "completed" %}
-      <form method="post" class="actions">{% csrf_token %}
+      <form method="post" enctype="multipart/form-data" class="actions">{% csrf_token %}
         <p class="muted small">Send <b>${{ a.reward_amount }}</b> to <b>{{ a.paypal_email }}</b> on PayPal, then:</p>
+        <div class="field"><label for="payment_proof">Proof of payment</label>
+          <input type="file" name="payment_proof" id="payment_proof" accept="image/*" required>
+          <small class="help">Screenshot of the PayPal payment. The listener sees it.</small></div>
         <button class="btn" name="action" value="paid">Mark reward as paid</button>
+        <p class="muted small">The listener can also mark the reward as received themselves.</p>
       </form>
     {% elif a.status == "assigned" %}
       <p class="muted">The listener is still listening.{% if a.rejection_note %} You sent their proof back: “{{ a.rejection_note }}”{% endif %}</p>
     {% elif a.status == "paid" %}
-      <p class="muted">Waiting for the listener to confirm they received the payment.</p>
+      <p class="muted">Waiting for the listener to mark the reward as received.</p>
     {% elif a.status == "cancelled" %}
       <p class="muted">The listener stopped listening{% if a.cancelled_at %} on {{ a.cancelled_at|date:"j M Y" }}{% endif %}.{% if a.cancel_reason %}<br>Reason: “{{ a.cancel_reason }}”{% endif %}</p>
     {% endif %}
@@ -65,6 +72,10 @@
       <a href="{% url 'proof_image' a.pk %}" target="_blank"><img class="proof" src="{% url 'proof_image' a.pk %}" alt="Listen proof"></a>
     {% else %}
       <p class="muted">{% if a.imported %}Imported from an earlier spreadsheet: no screenshot.{% elif a.listener.is_author %}No screenshot: authors don't upload one, we trust them to listen to 100%.{% else %}No screenshot yet.{% endif %}</p>
+    {% endif %}
+    {% if a.payment_proof %}
+      <h2>Your proof of payment</h2>
+      <a href="{% url 'payment_proof_image' a.pk %}" target="_blank"><img class="proof" src="{% url 'payment_proof_image' a.pk %}" alt="Proof of payment"></a>
     {% endif %}
   </div>
 </div>

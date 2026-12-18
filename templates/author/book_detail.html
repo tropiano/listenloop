@@ -42,7 +42,16 @@
       {% for c in codes %}
         <tr>
           <td><code>{{ c.code|promo_label }}</code></td>
+          {% if c.is_taken %}
           <td>{% if c.has_reward %}<span class="reward">${{ c.reward_amount }}</span>{% else %}<span class="muted">free</span>{% endif %}</td>
+          {% else %}
+          <td>
+            <form method="post" action="{% url 'author_code_reward' c.pk %}" class="inline code-reward" title="0 = free code">{% csrf_token %}
+              $<input type="number" name="reward" value="{{ c.reward_amount }}" min="0" max="500" step="0.01" aria-label="Reward for {{ c.code|promo_label }}">
+              <button class="linklike">save</button>
+            </form>
+          </td>
+          {% endif %}
           {% if c.is_taken %}
             <td>
               <span class="badge badge-{{ c.assignment.status }}">{{ c.assignment.get_status_display }}</span>
